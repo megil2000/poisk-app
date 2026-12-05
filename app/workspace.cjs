@@ -45,7 +45,7 @@ function openWorkspace(dir,credentials){
   function view(){
     const {secrets,...settings}=db.settings
     const offers=db.offers.map(o=>damagedFarPostName(o)
-      ? {...o,name:'Объявление FarPost '+(o.url.match(/-(\d+)\.html$/)?.[1]||'')}
+      ? {...o,name:'Объявление FarPost '+(o.url.match(/-g?(\d+)\.html(?:[?#]|$)/)?.[1]||'')}
       : o)
     const price_snapshots=db.price_snapshots.map(s=>{
       if(s.status!=='получено')return s
@@ -53,20 +53,29 @@ function openWorkspace(dir,credentials){
       const price=D.normalized(s.price,s.currency,s,settings.rates)
       return {...s,packRub:s.price*settings.rates[s.currency],unitPrice:price,baseUnit:unit}
     })
-    return {...db,offers,price_snapshots,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
+    const activeOwn=new Set(db.own_products.filter(p=>!p.archived).map(p=>p.id))
+    return {...db,matches:db.matches.filter(m=>activeOwn.has(m.own)),offers,price_snapshots,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
   }
   function saveOffer(next,offer){
     if(offer.fromWeb && offer.market?.startsWith('FarPost ·') && !damagedFarPostName(offer)){
       const damaged=next.offers.find(o=>o.url===offer.url && damagedFarPostName(o))
       if(damaged){damaged.name=offer.name;return damaged}
     }
-    const found=next.offers.find(o=>o.url===offer.url&&o.name===offer.name)
-    if(found)return found
+    const found=next.offers.find(o=>o.url===offer.url&&(o.name===offer.name||(o.fromWeb&&offer.fromWeb)))
+    if(found){
+      if(found.fromWeb&&offer.fromWeb&&!damagedFarPostName(offer))found.name=offer.name
+      return found
+    }
     const row={...offer,id:D.id(),approved:false}
     next.offers.push(row);return row
   }
+  function activeProduct(next,id){
+    const own=D.find(next.own_products,id)
+    D.requireValue(!own.archived,'Товар удалён из ассортимента')
+    return own
+  }
   async function discover(next,p){
-    const own=D.find(next.own_products,p.own)
+    const own=activeProduct(next,p.own)
     let query=String(p.query||'').trim(),origin='Поиск по каталогу'
     const regional=['regional','farpost','shops','marketplaces'].includes(p.coverage)
     if(!query&&regional&&own.name==='Мидикам')query='соус'
@@ -79,8 +88,9 @@ function openWorkspace(dir,credentials){
     query||=own.name==='Мидикам'?'соус':own.name
     const exact=searchCatalog(catalog,query)
     // Let the model consider semantic alternatives when a generated query is too specific.
-    let list=hasAI()?[...new Set([...exact,...catalog])]:exact.slice(0,16)
+    let list=hasAI()?[...new Set([...exact,...catalog])]:exact
     next.regionalReports=[]
+    next.lastDiscovery={query,coverage:p.coverage||'catalog',own:own.id,inputQuery:String(p.query||''),web:!!p.web,offerIds:[]}
     if(regional){
       const region=await regionalSearch(query,p.coverage)
       list=region.offers
@@ -96,16 +106,23 @@ function openWorkspace(dir,credentials){
       list.unshift({...sample,market:'FarPost · учебный источник',origin:'Учебный сценарий',size:330,unit:'мл',price:350})
     }
     if(regional&&!list.length)return 'Региональный поиск завершён. Проверьте результаты по площадкам.'
-    if(!list.length)throw Error('Ничего не найдено. Измените запрос или добавьте ссылку на товар.')
+    if(!list.length)return 'Ничего не найдено. Измените запрос или добавьте ссылку на товар.'
     if(hasAI()){
-      const result=await S.ai(db,key,'Отбери до 6 конкурирующих товаров для '+JSON.stringify([own.name,own.description])+'. Запрос пользователя: '+JSON.stringify(query)+'. Учитывай запрос, назначение и различия. Если релевантных товаров нет, верни пустой список. Верни JSON {ids:[индексы]} из списка '+JSON.stringify(list.slice(0,40).map((o,i)=>[i,o.name,o.type,o.market])),'selection')
-      list=[...new Set(result.data.ids||[])].filter(i=>Number.isInteger(i)&&i>=0&&i<Math.min(40,list.length)).map(i=>list[i])
-      origin=result.provider
+      const selected=[]
+      for(let offset=0;offset<list.length;offset+=40){
+        const batch=list.slice(offset,offset+40)
+        const result=await S.ai(db,key,'Выбери все подходящие конкурирующие товары для '+JSON.stringify([own.name,own.description])+'. Запрос пользователя: '+JSON.stringify(query)+'. Учитывай запрос, назначение и различия. Если релевантных товаров нет, верни пустой список. Верни JSON {ids:[индексы]} из списка '+JSON.stringify(batch.map((o,i)=>[i,o.name,o.type,o.market])),'selection')
+        D.requireValue(Array.isArray(result.data.ids),'ИИ не вернул список товаров')
+        selected.push(...[...new Set(result.data.ids)].filter(i=>Number.isInteger(i)&&i>=0&&i<batch.length).map(i=>batch[i]))
+        origin=result.provider
+      }
+      list=selected
     }
     let added=0
-    for(const o of list.slice(0,8)){
+    for(const o of list){
       const before=next.offers.length
-      saveOffer(next,{...o,origin:o.origin,discoveredBy:origin,channel:o.channel||D.channels[0]})
+      const saved=saveOffer(next,{...o,origin:o.origin,discoveredBy:origin,channel:o.channel||D.channels[0]})
+      if(!next.lastDiscovery.offerIds.includes(saved.id))next.lastDiscovery.offerIds.push(saved.id)
       added+=next.offers.length-before
     }
     return added?'Новых предложений: '+added:'Новых источников для этого запроса нет'
@@ -131,7 +148,7 @@ function openWorkspace(dir,credentials){
       }
       case 'approve':D.find(next.offers,p.id).approved=true;break
       case 'propose':{
-        const o=D.find(next.offers,p.id),own=D.find(next.own_products,p.own)
+        const o=D.find(next.offers,p.id),own=activeProduct(next,p.own)
         D.requireValue(o.approved,'Сначала подтвердите источник')
         if(o.manual||o.fromWeb){
           try{
@@ -148,7 +165,8 @@ function openWorkspace(dir,credentials){
             assessment.difference='Сверьте характеристики. Свой товар: '+(own.description||own.name)+'. Аналог: '+(o.type||o.name)+'. Фасовка аналога: '+(o.size?o.size+' '+(o.unit||''):'неизвестна')+'.'
           }
         }
-        const m=D.candidate(next,{...o,...assessment,own:own.id,demo:!!o.demo})
+        const {reason,difference,confidence,closeness}=assessment
+        const m=D.candidate(next,{...o,reason,difference,confidence,closeness,own:own.id,demo:!!o.demo})
         const r=D.find(next.competitor_products,m.rival)
         Object.assign(r,{offer:o.id,checkName:o.id&&!o.manual})
         m.method=method
@@ -159,11 +177,22 @@ function openWorkspace(dir,credentials){
       }
       case 'match':{
         const m=D.find(next.matches,p.id);D.requireValue(D.statuses.includes(p.status),'Неизвестный статус')
+        activeProduct(next,m.own)
         m.status=p.status;m.pauseReason=''
         if(m.status==='подтверждено')m.approvedPack=next.price_snapshots.filter(s=>s.rival===m.rival&&s.status==='получено').at(-1)||null
         break
       }
-      case 'product':D.product(next,p);break
+      case 'archiveProduct':{
+        D.find(next.own_products,p.id).archived=true
+        if(next.lastDiscovery?.own===p.id){
+          delete next.lastDiscovery
+          next.regionalReports=[]
+        }
+        break
+      }
+      case 'product':
+        if(p.id)activeProduct(next,p.id)
+        D.product(next,p);break
       case 'settings':{
         D.requireValue(Number.isInteger(p.minutes)&&p.minutes>=0&&p.minutes<=1440&&Number.isFinite(p.threshold)&&p.threshold>=0&&p.threshold<=1000&&D.positive(p.usd)&&D.positive(p.cny),'Проверьте интервал, порог и курсы')
         next.attention_rules[0].threshold=p.threshold;next.settings.minutes=p.minutes
@@ -181,6 +210,7 @@ function openWorkspace(dir,credentials){
       }
       case 'observation':{
         const match=D.find(next.matches,p.match)
+        activeProduct(next,match.own)
         D.requireValue(['подтверждено','приостановлено'].includes(match.status),'Пара должна быть в мониторинге')
         const {price,currency,net,unit,count,configuration}=p
         D.snapshot(next,match.rival,{price,currency,net,unit,count,configuration},new Date().toISOString(),true)

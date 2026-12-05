@@ -2,7 +2,7 @@ const Excel=require('exceljs')
 const D=require('./domain.cjs')
 function reportData(db){
  const rivalName=id=>D.find(db.competitor_products,id).name
- const monitor=D.rows(db).filter(r=>!D.find(db.own_products,D.find(db.matches,r.match).own).archived)
+ const monitor=D.rows(db)
  return [
  ['Мониторинг',['Канал','Мой товар','Товар конкурента','₽ за единицу','Единица','К ориентиру','Пара','Получение','Время UTC','Фасовка своя','Источник','Последняя цена упаковки','Валюта','Последнее получение UTC'],monitor.map(r=>[r.channel,r.own,r.rival,r.price,r.unit,r.diff==null?null:r.diff/100,r.status,r.receipt,r.time?new Date(r.time):null,r.assumption?'Допущение':'Указана',r.url,r.last?.price,r.last?.currency,r.last?new Date(r.last.time):null])],
  ['События',['Товар','Событие','Изменение','Время UTC'],db.change_events.map(e=>[rivalName(e.rival),e.type,e.pct==null?null:e.pct/100,new Date(e.time)])],
@@ -27,7 +27,15 @@ async function report(db,file){
     cell.alignment={vertical:'middle',wrapText:true}
    })
   }
-  sh.columns.forEach((col,i)=>{col.width=Math.min(80,Math.max(14,headers[i].length+3,...rows.map(v=>v[i] instanceof Date?21:String(v[i]??'').length+2)))})
+  sh.columns.forEach((col,i)=>{
+   let width=Math.max(14,headers[i].length+3)
+   for(const values of rows){
+    if(width>=80)break
+    const value=values[i]
+    width=Math.max(width,value instanceof Date?21:String(value??'').length+2)
+   }
+   col.width=Math.min(80,width)
+  })
   sh.autoFilter={from:{row:3,column:1},to:{row:3,column:headers.length}}
  }
  return file ? wb.xlsx.writeFile(file) : wb.xlsx.writeBuffer()

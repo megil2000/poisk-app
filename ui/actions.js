@@ -22,26 +22,26 @@ function monitoringCard(s,row){
  const paused=row.status==='приостановлено'
  const last=row.last
  const price=last?number(last.price)+' '+safe(last.currency):'—'
- const relative=row.diff==null?'—':(row.diff>0?'+':'')+number(row.diff)+' %'
- const receipt=safe(row.receipt)+(row.receipt==='получено'&&last?.manual?' · вручную':'')
+ const relative=row.diff==null?(paused?'На проверке':'Нет сравнения'):row.diff===0?'Такая же':(row.diff>0?'Дороже на ':'Дешевле на ')+number(Math.abs(row.diff))+' %'
+ const receipt=safe(row.receipt)
  const check=paused?btn('inspect','Проверить пару',match.id,true):''
- return `<article class="watch-card">
+ return `<article class="watch-card ${paused?'needs-review':''}">
    <div class="watch-top"><small>${safe(row.channel)}</small><span class="pair-status ${paused?'paused':'confirmed'}">${safe(row.status)}</span></div>
    <h3>${safe(row.rival)}</h3><small>Сравнение с «${safe(row.own)}»</small>
-   <div class="watch-price"><div><small>Последняя цена упаковки</small><b>${price}</b></div><div><small>К моей цене</small><strong>${relative}</strong></div></div>
+   <div class="watch-price"><div><small>Цена упаковки</small><b>${price}</b></div><div><small>К моей цене за ${safe(row.unit||'единицу')}</small><strong>${relative}</strong></div></div>
    <p>${packageText(last)} · ${row.price==null?'Удельная цена неизвестна':number(row.price)+' ₽/'+safe(row.unit)}</p>
    <small>Проверка · ${dt(row.time)} · ${receipt}</small>
-   ${row.receipt==='недоступен'&&last?'<small>Последняя цена от '+dt(last.time)+'</small>':''}
+   ${last?.manual?'<small>Цена введена вручную · '+dt(last.time)+'</small>':row.receipt==='недоступен'&&last?'<small>Последняя цена от '+dt(last.time)+'</small>':''}
    <div class="watch-actions">${check}${btn('history','История',match.rival)}${btn('observation','Ввести цену',match.id)}</div>
  </article>`
 }
 
 function monitoring(s){
  const totals=[
-   ['Наблюдаемые пары',s.rows.length],
-   ['Требуют подтверждения',s.matches.filter(m=>m.status==='предложено').length],
+   ['Пар в мониторинге',s.rows.length],
+   ['Ждут подтверждения',s.matches.filter(m=>m.status==='предложено').length],
    ['На паузе',s.rows.filter(r=>r.status==='приостановлено').length],
-   ['Источник недоступен',s.rows.filter(r=>r.receipt==='недоступен').length]
+   ['Пар без связи с сайтом',s.rows.filter(r=>r.receipt==='недоступен').length]
  ]
  const schedule=s.settings.minutes?'Автосбор каждые '+s.settings.minutes+' мин':'Сбор вручную'
  return `<section class="monitor-overview"><div class="overview-heading"><h1>Мониторинг конкурентов</h1>
@@ -51,9 +51,34 @@ function monitoring(s){
    <p class="watch-rule">${schedule} · Порог изменения цены ${number(s.attention_rules[0].threshold)} %</p>
    ${s.rows.length?'<div class="watch-grid">'+s.rows.map(r=>monitoringCard(s,r)).join('')+'</div>':empty('Откройте «Источники и пары» и подтвердите пару для мониторинга.')}`
 }
+const discoveryDrafts=new Map()
+function rememberDiscovery(form){
+ discoveryDrafts.set(form.dataset.profile,Object.fromEntries(new FormData(form)))
+}
+document.addEventListener('input',event=>{
+ const form=event.target.form
+ if(form?.id==='discovery')rememberDiscovery(form)
+})
+
 function discoveryForm(s){
  const owns=ownOptions()
- return owns.length?'<form id="discovery" class="wrap discovery-form">'+field('Свой товар',select('own',owns))+field('Где искать',select('coverage',[['regional','FarPost, магазины Владивостока, Ozon и Wildberries'],['farpost','Только FarPost'],['shops','Только региональные магазины'],['marketplaces','Только Ozon и Wildberries'],['catalog','Каталог приложения']]))+field('Запрос',input('query','','search','placeholder="По описанию товара"'))+(s.settings.hasWebSearch?'<label class="inline"><input type="checkbox" name="web"> Дополнить каталог приложения веб-поиском</label>':'')+'<button class="primary">Найти аналоги</button></form>':empty('Добавьте свой товар в ассортимент.')
+ if(!owns.length)return empty('Добавьте свой товар в ассортимент.')
+ const profile=s.settings.demo?'demo':'work'
+ const last=s.lastDiscovery
+ const draft=discoveryDrafts.get(profile)||(last?{own:last.own,coverage:last.coverage,query:last.inputQuery??last.query,web:last.web}:{})
+ const coverage=[
+   ['regional','FarPost, магазины Владивостока, Ozon и Wildberries'],
+   ['farpost','Только FarPost'],['shops','Только региональные магазины'],
+   ['marketplaces','Только Ozon и Wildberries'],['catalog','Каталог приложения']
+ ]
+ const web=s.settings.hasWebSearch
+   ? '<label class="inline"><input type="checkbox" name="web" '+(draft.web?'checked':'')+'> Дополнить каталог приложения веб-поиском</label>'
+   : ''
+ return '<form id="discovery" class="wrap discovery-form" data-profile="'+profile+'">'+
+   field('Свой товар',select('own',owns,draft.own))+
+   field('Где искать',select('coverage',coverage,draft.coverage))+
+   field('Запрос',input('query',draft.query,'search','placeholder="По описанию товара"'))+
+   web+'<button class="primary">Найти аналоги</button></form>'
 }
 
 function availableOwnProducts(s,offerId){
@@ -62,9 +87,9 @@ function availableOwnProducts(s,offerId){
  return ownOptions().filter(([own])=>!linked.has(own))
 }
 
-function sourceCards(s){
- if(!s.offers.length)return empty('Запустите поиск выше или добавьте ссылку на карточку конкурента.')
- return '<div class="source-cards">'+s.offers.slice().reverse().map(offer=>{
+function sourceCards(s,offers){
+ if(!offers.length)return empty('Запустите поиск выше или добавьте ссылку на карточку конкурента.')
+ return '<div class="source-cards">'+offers.map(offer=>{
    const available=availableOwnProducts(s,offer.id).length>0
    const open=offer.demo?btn('sampleOffer','Учебная карточка',offer.id):sourceButton(offer)
    const action=offer.approved
@@ -79,6 +104,18 @@ function sourceCards(s){
 }
 
 function review(s){
+ const saved=s.offers.slice().reverse()
+ let sources
+ if(s.lastDiscovery){
+   const byId=new Map(saved.map(o=>[o.id,o]))
+   const results=s.lastDiscovery.offerIds.map(id=>byId.get(id)).filter(Boolean)
+   const ids=new Set(s.lastDiscovery.offerIds)
+   const previous=saved.filter(o=>!ids.has(o.id))
+   const coverageNames={farpost:'FarPost',shops:'региональные магазины',marketplaces:'маркетплейсы',regional:'все площадки',catalog:'каталог'}
+   sources=group('Результаты · '+safe(coverageNames[s.lastDiscovery.coverage]||'поиск')+' · «'+safe(s.lastDiscovery.query)+'»',
+     results.length?sourceCards(s,results):empty('По этому запросу карточек нет.'))
+   if(previous.length)sources+='<details class="search-report"><summary>Другие сохранённые карточки ('+previous.length+')</summary>'+sourceCards(s,previous)+'</details>'
+ }else sources=group('Сохранённые карточки',sourceCards(s,saved))
  const reports=s.regionalReports||[]
  const diagnostics=reports.length?'<details class="search-report"><summary>Как прошёл поиск по площадкам</summary>'+
    grid(['Площадка','Результат',''],reports.map(r=>[safe(r.name),safe(r.status),btn('sourceLink','Открыть на сайте ↗',r.url)]))+'</details>':''
@@ -87,9 +124,9 @@ function review(s){
    number(m.confidence)+' %'+(m.confidence<75?' · спорная':''),btn('inspect','Проверить пару',m.id)]))
  return '<div class="line"><h1>Источники и пары</h1>'+btn('manual','Добавить ссылку')+'</div>'+
    discoveryForm(s)+'<p class="search-mode">'+(s.settings.hasAI?'Подбор с ИИ':'Локальный подбор')+'</p>'+
-   diagnostics+group('Карточки конкурентов',sourceCards(s))+group('Пары для сравнения',pairs)
+   diagnostics+sources+group('Пары для сравнения',pairs)
 }
-function assortment(s){return '<div class="line"><h1>Мой ассортимент</h1>'+btn('product','Добавить товар','',true)+'</div>'+grid(['Название','Описание','Цена упаковки','Фасовка',''],s.own_products.filter(p=>!p.archived).map(p=>[safe(p.name),safe(p.description)||'—',p.min?number(p.min)+'–'+number(p.max)+' ₽':'—',packageText(p)+(p.assumption?'<small>Допущение</small>':''),btn('product','Изменить',p.id)]))}
+function assortment(s){return '<div class="line"><h1>Мой ассортимент</h1>'+btn('product','Добавить товар','',true)+'</div>'+grid(['Название','Описание','Цена упаковки','Фасовка',''],s.own_products.filter(p=>!p.archived).map(p=>[safe(p.name),safe(p.description)||'—',p.min?number(p.min)+'–'+number(p.max)+' ₽':'—',packageText(p)+(p.assumption?'<small>Допущение</small>':''),btn('product','Изменить',p.id)+' '+btn('removeProduct','Удалить',p.id)]))}
 function eventInfo(s,e){
  const rival=get(s.competitor_products,e.rival),src=get(s.sources,rival.source),current=get(s.price_snapshots,e.snapshot),prior=get(s.price_snapshots,e.previous)||s.price_snapshots.filter(a=>a.rival===e.rival&&a.status==='получено'&&a.time<e.time).at(-1)
  const describe=x=>x?.status==='получено'?number(x.price)+' '+safe(x.currency)+' · '+packageText(x):'нет цены'
@@ -174,7 +211,7 @@ function inspect(id){
 async function mutate(name,p,msg){
  workspaceState=await wcall(name,p)
  if($('#detail').open)$('#detail').close()
- renderWorkspace();notice(workspaceState.message||msg||'Сохранено')
+ renderWorkspace();notice(workspaceState.message||msg||'Сохранено',4000)
 }
 async function perform(fn){
  if(working)return
@@ -220,6 +257,15 @@ document.addEventListener('click',e=>{
  case 'observation':showObservation(id);break
  case 'inspect':inspect(id);break
  case 'product':showProduct(id);break
+ case 'removeProduct':
+   popup('Удалить «'+get(s.own_products,id).name+'» из ассортимента?', '<p>Мониторинг пар этого товара прекратится. История цен и решения сохранятся.</p>'+btn('close','Отмена')+' '+btn('archiveProduct','Удалить товар',id,true))
+   break
+ case 'archiveProduct':{
+   const profile=s.settings.demo?'demo':'work'
+   await mutate('archiveProduct',{id},'Товар удалён из ассортимента')
+   if(discoveryDrafts.get(profile)?.own===id)discoveryDrafts.delete(profile)
+   break
+ }
  case 'settings':showSettings();break
  case 'testGiga':{
    const form=$('#watchSettings')
@@ -237,7 +283,9 @@ document.addEventListener('click',e=>{
  case 'approve':await mutate('approve',{id},'Источник подтверждён. Теперь можно подобрать пару.');break
  case 'proposal':{
    const options=availableOwnProducts(s,id)
-   if(!options.length)throw Error('Добавьте свой товар');popup('Подобрать аналог','<form id="suggestPair">'+input('id',id,'hidden')+field('Собственный товар',select('own',options))+saveButton('Предложить соответствие')+'</form>');break
+   if(!options.length)throw Error('Все доступные товары уже сопоставлены')
+   const own=s.lastDiscovery?.offerIds.includes(id)?s.lastDiscovery.own:undefined
+   popup('Подобрать аналог','<form id="suggestPair">'+input('id',id,'hidden')+field('Собственный товар',select('own',options,own))+saveButton('Предложить соответствие')+'</form>');break
  }
  case 'accept':case 'reject':case 'pause':await mutate('match',{id,status:{accept:'подтверждено',reject:'отклонено',pause:'приостановлено'}[b.dataset.work]},'Статус пары сохранён');break
  case 'decide':popup('Решение по изменению','<form id="decision">'+input('event',id,'hidden')+field('Решение',select('choice',['оставить','уточнить','пересмотреть'].map(n=>[n,n])))+field('Основание решения','<textarea name="comment" required></textarea>')+saveButton('Записать решение')+'</form>');break
@@ -252,6 +300,7 @@ document.addEventListener('submit',e=>{
  const p=Object.fromEntries(new FormData(f))
  switch(f.getAttribute('id')){
  case 'discovery':{
+   rememberDiscovery(f)
    const submit=f.querySelector('button.primary')
    submit.disabled=true;submit.textContent='Идёт поиск…'
    try{await mutate('discover',p,'Поиск завершён')}

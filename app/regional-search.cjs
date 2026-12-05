@@ -95,7 +95,7 @@ async function regionalSearch(query, coverage, request=fetch) {
         const status=empty?'По запросу «'+query+'» ничего не найдено':'Страница получена, карточки не распознаны'
         return {offers:[],report:{...report,status}}
       }
-      const offers = all.filter(o=>source.kind!=='palki'||score(o)>0).sort((a,b)=>score(b)-score(a)).slice(0,40)
+      const offers = all.filter(o=>source.kind!=='palki'||score(o)>0).sort((a,b)=>score(b)-score(a))
       return {offers,report:{...report,status:'По запросу «'+query+'» найдено '+offers.length+' из '+all.length+' карточек на странице'}}
     } catch (error) {
       const timeout=error.name==='TimeoutError'||error.cause?.code==='UND_ERR_CONNECT_TIMEOUT'
@@ -122,7 +122,8 @@ async function regionalSearch(query, coverage, request=fetch) {
     }))
   }
   const offers=[]
-  for(let i=0;i<40;i++) for(const group of groups) if(group.offers[i]) offers.push(group.offers[i])
+  const maxLength=Math.max(0,...groups.map(group=>group.offers.length))
+  for(let i=0;i<maxLength;i++) for(const group of groups) if(group.offers[i]) offers.push(group.offers[i])
   return {offers,reports:groups.map(group=>group.report)}
 }
 module.exports={regionalSearch,cards}

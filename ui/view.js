@@ -4,7 +4,12 @@ const call=(type,p)=>window.monitor.call(type,p)
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const number=v=>v==null?'—':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2})
 let selected=[],results=[],comparison=false,sequence=0,workspacePage='monitor'
-function notice(text){$('#status').textContent=text}
+let noticeTimer,searchStatus='idle'
+function notice(text,timeout=0){
+ clearTimeout(noticeTimer)
+ $('#status').textContent=text
+ if(timeout)noticeTimer=setTimeout(()=>{$('#status').textContent=''},timeout)
+}
 function renderTable(rows,compare){
   if(!rows.length)return '<p class="empty">'+(compare?'Отметьте товары в поиске, чтобы сравнить цены.':'Товары не найдены. Попробуйте другое название или бренд.')+'</p>'
   const labels=compare?['Выбран','Товар','Площадка','Фасовка','За упаковку','За 100 мл/г','К «Мидикаму»','Рейтинг']:['Выбрать','Товар','Площадка','Фасовка','За упаковку','Рейтинг']
@@ -29,16 +34,16 @@ function draw(){
   $('#findTab').classList.toggle('active',!workspacePage&&!comparison);$('#compareTab').classList.toggle('active',!workspacePage&&comparison)
   document.querySelectorAll('nav [data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===workspacePage))
   $('#export').disabled=!selected.length
-  $('#results').innerHTML=renderTable(results,false)
+  $('#results').innerHTML=searchStatus==='complete'?renderTable(results,false):''
   $('#comparison').innerHTML=renderTable(selected,true)
 }
 async function search(){
   const ticket=++sequence,query=$('#query').value.trim()
-  results=[];draw();$('#found').textContent='Поиск…';$('#origin').textContent='';notice('')
+  searchStatus='loading';results=[];draw();$('#found').textContent='Поиск…';$('#origin').textContent='';notice('')
   try{
     const rows=await call('search',{query})
     if(ticket!==sequence)return
-    results=rows;$('#found').textContent='Найдено: '+rows.length
+    searchStatus='complete';results=rows;$('#found').textContent='Найдено: '+rows.length
     $('#origin').textContent='Данные из Excel и сохранённые карточки'
   }catch(e){if(ticket!==sequence)return;$('#found').textContent='Поиск не выполнен';notice(e.message)}
   draw()

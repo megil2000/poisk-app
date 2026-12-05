@@ -13,11 +13,11 @@ function importPrevious(dir){
     for(const rival of db.competitor_products){
       const src=db.sources.find(s=>s.id===rival.source)
       if(!src||src.demo)continue
-      const shot=db.price_snapshots.filter(s=>s.rival===rival.id).at(-1)
-      const valid=shot?.status==='получено',unit=valid?shot.unit:null
-      const size=valid?shot.net*shot.count*(['кг','л'].includes(unit)?1000:1):null
+      const shot=db.price_snapshots.findLast(s=>s.rival===rival.id&&s.status==='получено')
+      const unit=shot?.unit??null
+      const size=shot?shot.net*shot.count*(['кг','л'].includes(unit)?1000:1):null
       const item={id:'legacy-'+rival.id,name:rival.name,market:src.channel,url:src.url,
-        price:valid?shot.price*db.settings.rates[shot.currency]:null,size,
+        price:shot?shot.price*db.settings.rates[shot.currency]:null,size,observed:shot?.time,
         unit:unit==='кг'?'г':unit==='л'?'мл':unit,origin:'Сохранённая карточка из прежней версии'}
       products.set(item.id,item)
     }
@@ -27,6 +27,7 @@ function importPrevious(dir){
   importPrevious(dir)
   selected=fs.existsSync(selectionFile)?JSON.parse(fs.readFileSync(selectionFile,'utf8')):[]
   for(const row of selected)if(!products.has(row.id))products.set(row.id,row)
+  selected=selected.map(row=>products.get(row.id))
   function run(type,p){
   switch(type){
     case 'state':return saved()

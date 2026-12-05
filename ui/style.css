@@ -1,7 +1,7 @@
 :root {
   font: 15px/1.5 Inter, "Segoe UI", Arial, sans-serif;
   color: #172f32;
-  background: #f3f6f5;
+  background: #f7f6f1;
   --ink: #102f34;
   --accent: #136653;
   --muted: #536b69;
@@ -10,7 +10,7 @@
 }
 * { box-sizing: border-box }
 body { margin: 0 }
-header { position: fixed; inset: 0 auto 0 0; width: var(--rail); padding: 32px 13px; overflow-y: auto; background: var(--ink); color: white }
+header { position: fixed; inset: 0 auto 0 0; width: var(--rail); padding: 32px 13px; overflow-y: auto; background: linear-gradient(160deg,#173e3f,#102d32 70%); color: white }
 .brand { display: flex; align-items: center; gap: 13px; margin: 0 12px 40px; font-size: 32px; letter-spacing: -1.6px; line-height: 1.1 }
 .brand i { width: 32px; height: 30px; border-radius: 6px; background: repeating-linear-gradient(150deg,#bdedb3 0 6px,transparent 6px 10px) }
 nav { display: grid; gap: 5px }
@@ -111,24 +111,24 @@ dialog .line { margin: 0 0 18px }
 .card-actions button { margin: 0 }
 .card-actions button[data-work=approve],.card-actions button[data-work=proposal] { color: white; background: var(--accent); border-color: var(--accent) }
 
-.monitor-overview { margin: 20px 0 28px; padding: clamp(18px,3vw,40px); border-radius: 20px; color: white; background: radial-gradient(ellipse at 100% 0%, #397a65, transparent 62%), #11383b }
+.monitor-overview { margin: 30px 0; color: var(--ink) }
 .overview-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px }
-.overview-heading h1 { margin: 0; color: white; max-width: 13em }
-.overview-heading button { background: transparent; color: white; border-color: #9ab8ad }
-.overview-heading .primary { color: #123b32; background: #d3efab; border-color: #d3efab }
-.overview-heading button:hover { color: #123b32; background: white }
-.overview-totals { display: grid; grid-template-columns: repeat(4,1fr); gap: 18px; margin: 26px 0 0; border-top: 1px solid #ffffff44; padding-top: 20px }
-.overview-totals dt { color: #d0e4dd; font-size: 13px }
-.overview-totals dd { margin: 4px 0 0; font-size: 36px; line-height: 1; font-weight: 650; font-variant-numeric: tabular-nums }
+.overview-heading h1 { margin: 0 }
+.overview-totals { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin: 24px 0 0 }
+.overview-totals > div { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; padding: clamp(14px,2vw,24px); background: white; border: 1px solid var(--line); border-radius: 14px }
+.overview-totals > div:first-child { color: white; background: linear-gradient(125deg,#17463d,#246857); border-color: transparent }
+.overview-totals dt { font-weight: 600; font-size: 14px }
+.overview-totals dd { margin: 0; font-size: clamp(32px,3vw,48px); line-height: 1; letter-spacing: -.05em; font-weight: 650; font-variant-numeric: tabular-nums }
 .watch-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,310px),1fr)); gap: 16px }
 .watch-card { display: flex; flex-direction: column; padding: 21px; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: 0 4px 14px #183a3308; overflow-wrap: anywhere }
 .watch-card h3 { margin: 16px 0 2px; font-size: 20px; letter-spacing: -.025em }
 .watch-top,.watch-price,.watch-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
 .watch-top,.watch-price { justify-content: space-between }
-.watch-price { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px }
+.watch-price { margin: 16px 0 8px; padding: 12px; border-radius: 10px; background: #eff5f1 }
+.needs-review .watch-price { background: #faf3e6 }
 .watch-price small,.watch-price b,.watch-price strong { display: block }
 .watch-price b { font-size: 26px; letter-spacing: -.04em }
-.watch-price strong { font-size: 18px }
+.watch-price strong { font-size: 15px }
 .watch-card p,.watch-rule { font-size: 13px; margin: 4px 0 14px }
 .watch-actions { margin-top: auto; padding-top: 14px }
 .watch-actions button { padding: 5px 9px; font-size: 12px }

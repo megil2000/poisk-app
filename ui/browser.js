@@ -7,7 +7,10 @@ window.monitor={
   async call(type,p={}){
     if(type==='watch:link'){openProduct(p.url);return}
     const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,p})})
-    if(!response.ok)throw Error((await response.json()).error||'Ошибка запроса')
+    if(!response.ok){
+      const result=await response.json().catch(()=>null)
+      throw Error(result?.error||'Ошибка запроса (HTTP '+response.status+')')
+    }
     if(type==='export'||type==='watch:report'){
       const url=URL.createObjectURL(await response.blob())
       const link=document.createElement('a')

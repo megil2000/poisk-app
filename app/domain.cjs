@@ -54,7 +54,7 @@ function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
     s.configuration=String(input.configuration||'').trim()
     const before=db.price_snapshots.filter(v=>v.rival===rival&&v.status==='получено').at(-1)
     previous=before
-    for(const m of db.matches.filter(m=>m.rival===rival&&m.status==='подтверждено')){
+    for(const m of db.matches.filter(m=>m.rival===rival&&m.status==='подтверждено'&&!find(db.own_products,m.own).archived)){
       const basis=m.approvedPack||before
       if(basis&&packageChanged(basis,s)){m.status='приостановлено';m.pauseReason='Изменилась фасовка или комплектация'}
       else m.approvedPack=s
@@ -77,15 +77,16 @@ function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
   return s
 }
 function rows(db){
-  return db.matches.filter(m=>['подтверждено','приостановлено'].includes(m.status)).map(m=>{
+  return db.matches.filter(m=>['подтверждено','приостановлено'].includes(m.status)&&!find(db.own_products,m.own).archived).map(m=>{
     const own=find(db.own_products,m.own), rival=find(db.competitor_products,m.rival),src=find(db.sources,rival.source)
     const s=db.price_snapshots.filter(v=>v.rival===rival.id).at(-1)
+    const check=s?.manual?db.price_snapshots.findLast(v=>v.rival===rival.id&&!v.manual):s
     const available=s?.status==='получено', unit=available?pack(s).unit:null
     const price=available?normalized(s.price,s.currency,s,db.settings.rates):null
     const baseline=own.net&&own.min?normalized((own.min+own.max)/2,'RUB',own,db.settings.rates):null
     const last=db.price_snapshots.filter(v=>v.rival===rival.id&&v.status==='получено').at(-1)
     const diff=m.status==='подтверждено'&&baseline&&price!==null&&unit===pack(own).unit?(price/baseline-1)*100:null
-    return {match:m.id,last,baseline,own:own.name,rival:rival.name,channel:src.channel,url:src.url,price,unit,diff,status:m.status,receipt:s?.status||'нет данных',time:s?.time,assumption:own.assumption}
+    return {match:m.id,last,baseline,own:own.name,rival:rival.name,channel:src.channel,url:src.url,price,unit,diff,status:m.status,receipt:check?.status||'нет данных',time:check?.time,assumption:own.assumption}
   })
 }
 const fixtures=[
