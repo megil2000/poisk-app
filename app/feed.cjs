@@ -1,4 +1,5 @@
 const {requireValue}=require('./domain.cjs')
+const {decodeHtml}=require('./html-encoding.cjs')
 const codes={MLT:'мл',LTR:'л',GRM:'г',KGM:'кг',C62:'шт',ml:'мл',kg:'кг',g:'г',l:'л'}
 function readFeed(text){
  const raw=text.trim()
@@ -32,6 +33,9 @@ async function readSource(url){
   if(size>4*1024*1024){await reader.cancel();throw Error('Карточка превышает 4 МБ')}
   chunks.push(part.value)
  }
- return readFeed(Buffer.concat(chunks).toString('utf8'))
+ const bytes=Buffer.concat(chunks)
+ const contentType=res.headers.get('content-type')||''
+ const json=/\bjson\b/i.test(contentType.split(';')[0])||/^[\s\uFEFF]*[\[{]/.test(bytes.subarray(0,128).toString('utf8'))
+ return readFeed(json?new TextDecoder('utf-8',{fatal:true}).decode(bytes):decodeHtml(bytes,contentType))
 }
 module.exports={readFeed,readSource}

@@ -47,7 +47,13 @@ function openWorkspace(dir,credentials){
     const offers=db.offers.map(o=>damagedFarPostName(o)
       ? {...o,name:'Объявление FarPost '+(o.url.match(/-(\d+)\.html$/)?.[1]||'')}
       : o)
-    return {...db,offers,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
+    const price_snapshots=db.price_snapshots.map(s=>{
+      if(s.status!=='получено')return s
+      const {unit}=D.pack(s)
+      const price=D.normalized(s.price,s.currency,s,settings.rates)
+      return {...s,packRub:s.price*settings.rates[s.currency],unitPrice:price,baseUnit:unit}
+    })
+    return {...db,offers,price_snapshots,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
   }
   function saveOffer(next,offer){
     if(offer.fromWeb && offer.market?.startsWith('FarPost ·') && !damagedFarPostName(offer)){
@@ -171,6 +177,13 @@ function openWorkspace(dir,credentials){
         if(p.key?.trim()){
           next.settings.secrets||={};next.settings.secrets[p.provider]=credentials.set(p.key.trim())
         }
+        break
+      }
+      case 'observation':{
+        const match=D.find(next.matches,p.match)
+        D.requireValue(['подтверждено','приостановлено'].includes(match.status),'Пара должна быть в мониторинге')
+        const {price,currency,net,unit,count,configuration}=p
+        D.snapshot(next,match.rival,{price,currency,net,unit,count,configuration},new Date().toISOString(),true)
         break
       }
       case 'collect':await S.collect(next);break

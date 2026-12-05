@@ -1,3 +1,4 @@
+const {decodeHtml}=require('./html-encoding.cjs')
 const { channels } = require('./domain.cjs')
 
 const { webOffers } = require('./web-offers.cjs')
@@ -42,7 +43,7 @@ function cards(html, source) {
       return
     }
     if (url.origin !== new URL(source.url).origin || !title || !href) return
-    if (source.kind === 'far' && !(url.pathname.startsWith('/'+source.city+'/food/') && /-\d+\.html$/.test(url.pathname))) return
+    if (source.kind === 'far' && !(url.pathname.startsWith('/'+source.city+'/food/') && /-g?\d+\.html$/.test(url.pathname))) return
     if (source.kind === 'palki' && !(url.pathname.startsWith(new URL(source.url).pathname) && url.pathname !== new URL(source.url).pathname)) return
     url.search = ''; url.hash = ''
     results.set(url.href,{name:title,url:url.href,market:source.market,channel:channels[source.kind==='far'?2:1],fromWeb:true,origin:'Региональный каталог'})
@@ -63,23 +64,6 @@ function cards(html, source) {
   return [...results.values()]
 }
 
-async function farPostHtml(response) {
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  const utf8 = new TextDecoder('utf-8', {fatal:true})
-  const prefix = Buffer.from(bytes.subarray(0, 4096)).toString('latin1')
-  const charset = /charset\s*=\s*["']?([\w.-]+)/i
-  const declared = response.headers.get('content-type')?.match(charset)?.[1]
-    || prefix.match(/<meta\b[^>]*\bcharset\s*=\s*["']?([\w.-]+)/i)?.[1]
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
-    return new TextDecoder().decode(bytes)
-  if (declared) {
-    try { return new TextDecoder(declared, {fatal:true}).decode(bytes) } catch {}
-  }
-  try { return utf8.decode(bytes) } catch {
-    return new TextDecoder('windows-1251').decode(bytes)
-  }
-}
-
 async function regionalSearch(query, coverage, request=fetch) {
   const sources = ['regional','shops'].includes(coverage)?[...shops]:[]
   if(['regional','marketplaces'].includes(coverage))sources.push(...marketplaces)
@@ -97,15 +81,27 @@ async function regionalSearch(query, coverage, request=fetch) {
     const report = {name:source.market,url:url.href}
     try {
       const response = await request(url.href,{signal:AbortSignal.timeout(12000),headers:{Accept:'text/html'}})
-      if (!response.ok) return {offers:[],report:{...report,status:'Сайт ответил HTTP '+response.status}}
-      const html = source.kind === 'far' ? await farPostHtml(response) : await response.text()
+      if (!response.ok) {
+        const status=[403,429,498].includes(response.status)
+          ? 'Площадка отклонила запрос (HTTP '+response.status+'). Поиск можно открыть на сайте.'
+          : 'Сайт ответил HTTP '+response.status
+        return {offers:[],report:{...report,status}}
+      }
+      const html = decodeHtml(new Uint8Array(await response.arrayBuffer()),response.headers.get('content-type'))
       const all = cards(html,source)
-      if (!all.length && !/ничего не найдено|объявлений не найдено/i.test(plain(html))) return {offers:[],report:{...report,status:'Страница получена, карточки не распознаны'}}
+      if (!all.length) {
+        const visible=plain(html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' '))
+        const empty=/ничего не (?:найдено|нашлось)|(?:объявлений|предложений|товаров) не найдено|по вашему запросу нет (?:объявлений|предложений|товаров)/i.test(visible)
+        const status=empty?'По запросу «'+query+'» ничего не найдено':'Страница получена, карточки не распознаны'
+        return {offers:[],report:{...report,status}}
+      }
       const offers = all.filter(o=>source.kind!=='palki'||score(o)>0).sort((a,b)=>score(b)-score(a)).slice(0,40)
       return {offers,report:{...report,status:'По запросу «'+query+'» найдено '+offers.length+' из '+all.length+' карточек на странице'}}
     } catch (error) {
       const timeout=error.name==='TimeoutError'||error.cause?.code==='UND_ERR_CONNECT_TIMEOUT'
-      return {offers:[],report:{...report,status:timeout?'Истекло время ожидания ответа':'Ошибка соединения с сайтом'}}
+      let status=timeout?'Истекло время ожидания ответа':'Ошибка соединения с сайтом'
+      if(error.cause?.message==='redirect count exceeded')status='Сайт перенаправлял запрос слишком много раз. Поиск можно открыть на сайте.'
+      return {offers:[],report:{...report,status}}
     }
   }))
   if(process.env.BRAVE_SEARCH_API_KEY){

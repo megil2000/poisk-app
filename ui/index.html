@@ -1,6 +1,14 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'"><title>Срез — мониторинг конкурентов</title><link rel="stylesheet" href="style.css"></head>
-<body><header><strong><i aria-hidden="true">≋</i> Срез</strong><nav aria-label="Разделы"><button data-page="monitor">Мониторинг</button><button data-page="review">Источники и пары</button><button data-page="assortment">Ассортимент</button><button data-page="changes">Сводка и решения</button><button id="findTab">Поиск товаров</button><button id="compareTab">Сравнение <span id="count">0</span></button></nav></header>
+<body><header><strong class="brand"><i aria-hidden="true"></i>Срез</strong>
+<nav aria-label="Разделы">
+<button data-page="monitor"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19h18 M4 15l5-6 4 3 6-8"/></svg>Мониторинг</button>
+<button data-page="review"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 15l6-6 M8 10l-3 3a4 4 0 005.7 5.7l3-3 M16 14l3-3a4 4 0 00-5.7-5.7l-3 3"/></svg>Источники и пары</button>
+<button data-page="assortment"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 5z M3 7v10l9 5 9-5V7 M12 12v10"/></svg>Ассортимент</button>
+<button data-page="changes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg>Сводка и решения</button>
+<button id="findTab"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 16l5 5 M18 10a8 8 0 11-16 0 8 8 0 0116 0z"/></svg>Поиск товаров</button>
+<button id="compareTab"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20V9h5v11z M15 20V4h5v16z"/></svg>Сравнение <span id="count">0</span></button>
+</nav></header>
 <main><section id="workspace"></section><section id="searchPage" hidden><h1>Поиск товаров</h1>
 <form id="searchForm"><input aria-label="Название или бренд" id="query" type="search" placeholder="Название или бренд, например Sempio"><button class="primary">Найти</button></form>
 <div class="line"><h2 id="found">Товары</h2><small id="origin"></small></div><div id="results"></div></section>

@@ -41,11 +41,12 @@ function packageChanged(a,b){
   const first=pack(a),second=pack(b)
   return Math.abs(first.amount-second.amount)>1e-8||first.unit!==second.unit||a.count!==b.count||String(a.configuration||'')!==String(b.configuration||'')
 }
-function snapshot(db,rival,input,time=new Date().toISOString()){
+function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
   find(db.competitor_products,rival)
-  const prev=db.price_snapshots.filter(s=>s.rival===rival).at(-1)
+  const prev=db.price_snapshots.findLast(s=>s.rival===rival&&!s.manual)
   const s={id:id(),rival,time,status:input.status==='недоступен'?'недоступен':'получено',price:null,currency:null,net:null,count:null,unit:null}
   const events=[]
+  if(manual)s.manual=true
   let previous=null
   if(s.status==='получено'){
     pack(input);requireValue(positive(input.price)&&Object.hasOwn(db.settings.rates,input.currency),'Некорректная цена или неизвестная валюта')
@@ -66,7 +67,7 @@ function snapshot(db,rival,input,time=new Date().toISOString()){
         if(Math.abs(pct)>1e-8&&Math.abs(pct)+1e-8>=db.attention_rules[0].threshold)events.push(['Изменение удельной цены',pct])
       }
     }
-    if(prev?.status==='недоступен')events.push(['Источник снова доступен',null])
+    if(!manual&&prev?.status==='недоступен')events.push(['Источник снова доступен',null])
   }else if(prev?.status!==s.status)events.push(['Источник недоступен',null])
   db.price_snapshots.push(s)
   for(const [type,pct] of events){

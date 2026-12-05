@@ -30,6 +30,13 @@ test('Локальная сводка ссылается на пять опис�
  assert.equal(summary.body.split('\n').length,5)
  assert.deepEqual(summary.events,db.change_events.slice(-5).map(e=>e.id))
 })
+test('Карточка товара сохраняет кириллицу из HTML в Windows-1251',async t=>{
+ const html=Buffer.concat([Buffer.from('<script type="application/ld+json">{"@type":"Product","name":"'),
+   Buffer.from([0xd1,0xee,0xf3,0xf1]),Buffer.from('","size":{"value":250,"unitCode":"MLT"},"offers":{"price":300,"priceCurrency":"RUB"}}</script>')])
+ t.mock.method(global,'fetch',async()=>new Response(html,{headers:{'Content-Type':'text/html; charset=windows-1251'}}))
+ const card=await require('../app/feed.cjs').readSource('https://example.org/product')
+ assert.equal(card.name,'Соус')
+})
 test('HTML Product и явная фасовка',()=>{
  const html='<script type="application/ld+json">'+JSON.stringify({'@type':'Product',size:{value:250,unitCode:'MLT'},offers:{price:'300',priceCurrency:'RUB'}})+'</script>'
  assert.equal(readFeed(html).net,250);assert.equal(readFeed(html).unit,'мл')
