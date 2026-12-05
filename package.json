@@ -1,0 +1,51 @@
+{
+  "name": "market-observer",
+  "productName": "Срез",
+  "version": "1.0.0",
+  "description": "Локальный мониторинг конкурентных цен",
+  "author": "Srez",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "app/main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "build": "node scripts/build.cjs",
+    "dist": "npm run build && electron-builder --win --x64",
+    "web": "node app/web-server.cjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  },
+  "devDependencies": {
+    "electron": "39.8.10",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "ru.srez.monitor",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "app/**",
+      "ui/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Srez-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Srez-Portable-${version}.exe"
+    }
+  }
+}

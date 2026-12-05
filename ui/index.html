@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'"><title>Срез — мониторинг конкурентов</title><link rel="stylesheet" href="style.css"></head>
+<body><header><strong><i aria-hidden="true">≋</i> Срез</strong><nav aria-label="Разделы"><button data-page="monitor">Мониторинг</button><button data-page="review">Источники и пары</button><button data-page="assortment">Ассортимент</button><button data-page="changes">Сводка и решения</button><button id="findTab">Поиск товаров</button><button id="compareTab">Сравнение <span id="count">0</span></button></nav></header>
+<main><section id="workspace"></section><section id="searchPage" hidden><h1>Поиск товаров</h1>
+<form id="searchForm"><input aria-label="Название или бренд" id="query" type="search" placeholder="Название или бренд, например Sempio"><button class="primary">Найти</button></form>
+<div class="line"><h2 id="found">Товары</h2><small id="origin"></small></div><div id="results"></div></section>
+<section id="comparePage" hidden><div class="line"><h1>Сравнение товаров</h1><button class="primary" id="export">Выгрузить в Excel</button></div><p>Ориентир «Мидикама» — 250–300 ₽ за упаковку. Сопоставление с диапазоном применяется к фасовкам 150–400 мл или г.</p><div id="comparison"></div></section><p role="status" id="status"></p></main>
+<dialog id="detail"></dialog><script src="view.js"></script><script src="actions.js"></script></body></html>

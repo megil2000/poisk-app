@@ -1,0 +1,25 @@
+const test=require('node:test'),assert=require('node:assert/strict')
+const os=require('node:os'),fs=require('node:fs/promises'),path=require('node:path')
+const Excel=require('exceljs')
+const {catalog,searchCatalog,values,exportComparison}=require('../app/comparison.cjs')
+test('Поиск и сравнение по условиям исходного листа',()=>{
+ assert.equal(catalog.length,37)
+ assert.ok(searchCatalog(catalog,'prb wildberries').length)
+ assert.equal(values(catalog[0]).position,'ниже')
+ assert.equal(values({...catalog[0],size:401}).position,'')
+ assert.equal(values({...catalog[0],price:null}).per100,null)
+})
+test('Excel сохраняет выбор, цены, ссылки и формулы',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-export-'))
+ const file=path.join(dir,'report.xlsx')
+ try{
+  await exportComparison([catalog[0],catalog.at(-1)],file)
+  const book=new Excel.Workbook();await book.xlsx.readFile(file)
+  const sh=book.getWorksheet('Товары')
+  assert.equal(sh.rowCount,3);assert.equal(sh.columnCount,18)
+  assert.equal(sh.getCell('J2').result,164/150*100)
+  assert.equal(sh.getCell('P2').hyperlink,catalog[0].url)
+  assert.equal(sh.getCell('G3').value,null)
+  assert.equal(book.getWorksheet('Параметры').getCell('B3').value,250)
+ }finally{await fs.rm(dir,{recursive:true})}
+})
