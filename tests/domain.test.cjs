@@ -19,6 +19,17 @@ test('Демо-поиск, подтверждение, пауза, защита 
  assert.equal(db.change_events.filter(e=>e.type==='Источник недоступен').length,1)
  await S.summary(db);assert.ok(db.ai_summaries[0].events.length)
 })
+test('Локальная сводка ссылается на пять описанных событий',async()=>{
+ const db=D.seed(),rival=db.matches[0].rival
+ db.settings.providers=[]
+ for(const price of [500,250,500,250,500,250]){
+   D.snapshot(db,rival,{price,net:250,unit:'мл',count:1,currency:'RUB'})
+ }
+ await S.summary(db)
+ const summary=db.ai_summaries.at(-1)
+ assert.equal(summary.body.split('\n').length,5)
+ assert.deepEqual(summary.events,db.change_events.slice(-5).map(e=>e.id))
+})
 test('HTML Product и явная фасовка',()=>{
  const html='<script type="application/ld+json">'+JSON.stringify({'@type':'Product',size:{value:250,unitCode:'MLT'},offers:{price:'300',priceCurrency:'RUB'}})+'</script>'
  assert.equal(readFeed(html).net,250);assert.equal(readFeed(html).unit,'мл')

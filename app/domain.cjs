@@ -69,7 +69,10 @@ function snapshot(db,rival,input,time=new Date().toISOString()){
     if(prev?.status==='недоступен')events.push(['Источник снова доступен',null])
   }else if(prev?.status!==s.status)events.push(['Источник недоступен',null])
   db.price_snapshots.push(s)
-  for(const [type,pct] of events) db.change_events.push({id:id(),snapshot:s.id,previous:previous?.id||prev?.id,rival,time,type,pct})
+  for(const [type,pct] of events){
+    const prior=type==='Источник снова доступен'?prev:previous||prev
+    db.change_events.push({id:id(),snapshot:s.id,previous:prior?.id,rival,time,type,pct})
+  }
   return s
 }
 function rows(db){
@@ -97,7 +100,7 @@ function demoCandidate(i,own){
   return {name,own,channel:channels[ch],url:'https://example.org/demo/'+slug,demo:true,confidence:i===5?61:94,closeness:i===5?72:91,reason:'Соус для сходного кулинарного применения.',difference:i===5?'Требуется уточнить выдержку и состав.':'У аналога соевая основа, у «Мидикама» — мидии. Состав и фасовку нужно сверить.'}
 }
 function seed(demo=true){
-  const db={version:1,channels:[...channels],own_products:[],sources:[],competitor_products:[],matches:[],price_snapshots:[],attention_rules:[{threshold:5}],change_events:[],ai_summaries:[],decisions:[],settings:{demo,rates:{RUB:1,USD:90,CNY:12},minutes:0,folder:'',providers:['GigaChat','DeepSeek','OpenAI'],cycle:0}}
+  const db={version:1,channels:[...channels],own_products:[],sources:[],competitor_products:[],matches:[],price_snapshots:[],attention_rules:[{threshold:5}],change_events:[],ai_summaries:[],decisions:[],settings:{demo,rates:{RUB:1,USD:90,CNY:12},minutes:15,folder:'',providers:['GigaChat','DeepSeek','OpenAI'],cycle:0}}
   if(!demo)return db
   const own=product(db,{name:'Мидикам',description:'Соус из дальневосточных мидий, Аква-Порт',min:250,max:300,net:250,count:1,unit:'мл',assumption:true})
   const base=Date.now()-3600000

@@ -7,11 +7,24 @@ test('Пауза при смене комплектации, история по
  assert.equal(m.status,'приостановлено')
  assert.equal(D.rows(db)[0].diff,null)
  const good=D.rows(db)[0].last
- D.snapshot(db,m.rival,{status:'недоступен'})
+ const unavailable=D.snapshot(db,m.rival,{status:'недоступен'})
  assert.equal(D.rows(db)[0].last.id,good.id)
- D.snapshot(db,m.rival,{...input,configuration:'с дозатором'})
+ D.snapshot(db,m.rival,{...input,price:300,configuration:'с дозатором'})
  assert.equal(db.change_events.at(-1).type,'Источник снова доступен')
+ assert.equal(db.change_events.at(-1).previous,unavailable.id)
+ assert.equal(db.change_events.at(-2).previous,good.id)
  assert.equal(m.status,'приостановлено')
+})
+test('Обновление старого профиля сохраняет ручной режим сбора',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-migrate-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const keys={get:()=>null}
+ assert.equal(openWorkspace(dir,keys).view().settings.minutes,15)
+ const legacy=D.seed()
+ legacy.settings.minutes=0
+ await fs.writeFile(path.join(dir,'demo.json'),JSON.stringify(legacy))
+ assert.equal(openWorkspace(dir,keys).view().settings.minutes,0)
+ assert.equal(openWorkspace(dir,keys).view().settings.minutes,0)
 })
 test('Источник, предложение, подтверждение, решение и повторное открытие профиля',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-workspace-')),keys={get:()=>null,set:()=>''}

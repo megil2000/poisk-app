@@ -19,7 +19,7 @@ function openWorkspace(dir,credentials){
     if(!db.settings.providers.includes('GigaChat'))db.settings.providers.push('GigaChat')
     db.settings.gigaScope||=process.env.GIGACHAT_SCOPE||giga.scopes[0]
     if(!db.settings.passport){
-      db.settings.minutes=db.settings.minutes||15
+      db.settings.minutes??=15
       db.settings.passport=true
       for(const m of db.matches){
         const shots=db.price_snapshots.filter(s=>s.rival===m.rival&&s.status==='получено')

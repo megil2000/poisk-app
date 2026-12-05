@@ -52,18 +52,20 @@ async function summary(db,keys=()=>null){
     return {товар:rival.name,событие:e.type,изменение:e.pct===null?null:Number(e.pct.toFixed(1)),было:describe(prior),стало:describe(current),время:e.time,источник:D.find(db.sources,rival.source).url}
   })
   let provider=db.settings.demo?'Демо':'Локальная сводка'
-  let body=facts.slice(-5).map(f=>f.товар+' — '+f.событие.toLowerCase()+(f.изменение===null?'':' ('+f.изменение+' %)')+'. '+f.было+' → '+f.стало+'.').join('\n')
+  let indices=events.map((_,i)=>i).slice(-5)
   if(db.settings.providers.some(n=>keys(n)||process.env[providers[n][2]])){
     const result=await ai(db,keys,'Для краткой сводки мониторинга выбери до пяти самых значимых событий из списка. Верни строго JSON вида {"ids":[0,1]} с индексами выбранных событий в порядке важности. '+JSON.stringify(facts.map((fact,i)=>({i,...fact}))),'selection')
     D.requireValue(Array.isArray(result.data.ids),'ИИ не указал события для сводки')
     const ids=[...new Set(result.data.ids)].filter(i=>Number.isInteger(i)&&i>=0&&i<facts.length).slice(0,5)
     D.requireValue(ids.length,'ИИ не выбрал ни одного известного события')
     provider=result.provider
-    body=ids.map(i=>{const f=facts[i];return f.товар+' — '+f.событие.toLowerCase()+(f.изменение===null?'':' ('+f.изменение+' %)')+'. '+f.было+' → '+f.стало+'.'}).join('\n')
-    events.splice(0,events.length,...ids.map(i=>events[i]))
-
+    indices=ids
   }
-  db.ai_summaries.push({id:D.id(),time:new Date().toISOString(),provider,body,events:events.map(e=>e.id)})
+  const body=indices.map(i=>{
+    const f=facts[i]
+    return f.товар+' — '+f.событие.toLowerCase()+(f.изменение===null?'':' ('+f.изменение+' %)')+'. '+f.было+' → '+f.стало+'.'
+  }).join('\n')
+  db.ai_summaries.push({id:D.id(),time:new Date().toISOString(),provider,body,events:indices.map(i=>events[i].id)})
 }
 async function collect(db){
   const active=new Set(db.matches.filter(m=>m.status==='подтверждено'&&!D.find(db.own_products,m.own).archived).map(m=>m.rival))
