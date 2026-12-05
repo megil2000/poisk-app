@@ -6,6 +6,10 @@ const {regionalSearch}=require('./regional-search.cjs')
 const {webOffers}=require('./web-offers.cjs')
 const {readSource}=require('./feed.cjs')
 
+function damagedFarPostName(offer){
+  return offer.fromWeb && offer.market?.startsWith('FarPost ·') && offer.name?.includes('�')
+}
+
 function openWorkspace(dir,credentials){
   const read=(name,init)=>fs.existsSync(path.join(dir,name))?JSON.parse(fs.readFileSync(path.join(dir,name),'utf8')):init()
   function write(name,data){
@@ -40,9 +44,16 @@ function openWorkspace(dir,credentials){
   const hasAI=()=>db.settings.providers.some(n=>db.settings.secrets?.[n]||process.env[S.providers[n][2]])
   function view(){
     const {secrets,...settings}=db.settings
-    return {...db,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
+    const offers=db.offers.map(o=>damagedFarPostName(o)
+      ? {...o,name:'Объявление FarPost '+(o.url.match(/-(\d+)\.html$/)?.[1]||'')}
+      : o)
+    return {...db,offers,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
   }
   function saveOffer(next,offer){
+    if(offer.fromWeb && offer.market?.startsWith('FarPost ·') && !damagedFarPostName(offer)){
+      const damaged=next.offers.find(o=>o.url===offer.url && damagedFarPostName(o))
+      if(damaged){damaged.name=offer.name;return damaged}
+    }
     const found=next.offers.find(o=>o.url===offer.url&&o.name===offer.name)
     if(found)return found
     const row={...offer,id:D.id(),approved:false}

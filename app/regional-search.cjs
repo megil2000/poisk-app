@@ -63,6 +63,23 @@ function cards(html, source) {
   return [...results.values()]
 }
 
+async function farPostHtml(response) {
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  const utf8 = new TextDecoder('utf-8', {fatal:true})
+  const prefix = Buffer.from(bytes.subarray(0, 4096)).toString('latin1')
+  const charset = /charset\s*=\s*["']?([\w.-]+)/i
+  const declared = response.headers.get('content-type')?.match(charset)?.[1]
+    || prefix.match(/<meta\b[^>]*\bcharset\s*=\s*["']?([\w.-]+)/i)?.[1]
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+    return new TextDecoder().decode(bytes)
+  if (declared) {
+    try { return new TextDecoder(declared, {fatal:true}).decode(bytes) } catch {}
+  }
+  try { return utf8.decode(bytes) } catch {
+    return new TextDecoder('windows-1251').decode(bytes)
+  }
+}
+
 async function regionalSearch(query, coverage, request=fetch) {
   const sources = ['regional','shops'].includes(coverage)?[...shops]:[]
   if(['regional','marketplaces'].includes(coverage))sources.push(...marketplaces)
@@ -81,7 +98,7 @@ async function regionalSearch(query, coverage, request=fetch) {
     try {
       const response = await request(url.href,{signal:AbortSignal.timeout(12000),headers:{Accept:'text/html'}})
       if (!response.ok) return {offers:[],report:{...report,status:'Сайт ответил HTTP '+response.status}}
-      const html = await response.text()
+      const html = source.kind === 'far' ? await farPostHtml(response) : await response.text()
       const all = cards(html,source)
       if (!all.length && !/ничего не найдено|объявлений не найдено/i.test(plain(html))) return {offers:[],report:{...report,status:'Страница получена, карточки не распознаны'}}
       const offers = all.filter(o=>source.kind!=='palki'||score(o)>0).sort((a,b)=>score(b)-score(a)).slice(0,40)
