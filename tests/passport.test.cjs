@@ -1,6 +1,23 @@
 const test=require('node:test'),assert=require('node:assert/strict')
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path')
 const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+test('Карточка с неподдерживаемой фасовкой допускает ручную проверку пары',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-incomplete-card-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=w.view().own_products[0].id,url='https://example.org/offer'
+ t.mock.method(global,'fetch',async()=>Response.json({name:'Соевый соус',net:12,count:1,unit:'унция',price:300,currency:'RUB'}))
+ const added=await w.run('offer',{offer:{url,name:'Соевый соус',channel:D.channels[0],manual:true}})
+ const id=added.offers[0].id
+ await w.run('approve',{id})
+ const proposed=await w.run('propose',{own,id})
+ const match=proposed.matches.at(-1)
+ assert.equal(match.status,'предложено')
+ assert.ok(!proposed.price_snapshots.some(shot=>shot.rival===match.rival))
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ const observed=await w.run('observation',{match:match.id,price:300,currency:'RUB',net:340,count:1,unit:'мл'})
+ assert.equal(observed.rows.find(row=>row.match===match.id).last.price,300)
+})
 test('Удаление товара сохраняет историю и прекращает мониторинг после перезапуска',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-archive-'))
  t.after(()=>fs.rm(dir,{recursive:true}))
@@ -64,6 +81,33 @@ test('Выдача FarPost отделена от каталога при пов�
  const none=await search()
  assert.deepEqual(none.lastDiscovery.offerIds,[])
  assert.equal(none.offers.length,found.offers.length)
+})
+test('После смены заголовка карточки пары продолжают делить историю источника',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-renamed-card-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=w.view().own_products[0].id
+ const second=(await w.run('product',{name:'Другой соус',description:'Для салата'})).own_products.at(-1).id
+ let title='Соевый соус'
+ t.mock.method(global,'fetch',async href=>{
+   const url=new URL(href)
+   if(url.pathname.endsWith('.html'))return new Response(null,{status:404})
+   return new Response('<a href="'+url.pathname+'sous-g123.html">'+title+'</a>')
+ })
+ const search=()=>w.run('discover',{own,query:'соус',coverage:'farpost'})
+ const id=(await search()).lastDiscovery.offerIds[0]
+ await w.run('approve',{id})
+ const first=(await w.run('propose',{id,own})).matches.at(-1)
+ title='Соевый соус · скидка'
+ await search()
+ const next=(await w.run('propose',{id,own:second})).matches.at(-1)
+ assert.notEqual(next.id,first.id)
+ assert.equal(next.rival,first.rival)
+ await assert.rejects(w.run('propose',{id,own}),/уже добавлена/)
+ await w.run('match',{id:first.id,status:'подтверждено'})
+ await w.run('match',{id:next.id,status:'подтверждено'})
+ const monitored=await w.run('observation',{match:first.id,price:200,currency:'RUB',net:250,count:1,unit:'мл'})
+ assert.equal(monitored.rows.find(row=>row.match===next.id).last.price,200)
 })
 test('Ручная цена сохраняется с источником и не имитирует восстановление автосбора',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-observation-'))

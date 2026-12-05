@@ -153,6 +153,8 @@ function openWorkspace(dir,credentials){
         if(o.manual||o.fromWeb){
           try{
             const card=await readSource(o.url)
+            D.requireValue(card&&card.status!=='недоступен','Карточка недоступна')
+            D.validateObservation(card,next.settings.rates)
             Object.assign(o,{name:card.name||o.name,size:card.net,unit:card.unit,count:card.count,price:card.price,currency:card.currency,configuration:card.configuration,observed:new Date().toISOString()})
           }catch{/* Неполные карточки остаются спорными до проверки. */}
         }
@@ -166,7 +168,7 @@ function openWorkspace(dir,credentials){
           }
         }
         const {reason,difference,confidence,closeness}=assessment
-        const m=D.candidate(next,{...o,reason,difference,confidence,closeness,own:own.id,demo:!!o.demo})
+        const m=D.candidate(next,{...o,reason,difference,confidence,closeness,own:own.id,offer:o.id,demo:!!o.demo})
         const r=D.find(next.competitor_products,m.rival)
         Object.assign(r,{offer:o.id,checkName:o.id&&!o.manual})
         m.method=method

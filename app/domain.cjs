@@ -30,16 +30,22 @@ function candidate(db,c){
   const url=sourceURL(c.url)
   let src=db.sources.find(s=>s.url===url&&s.channel===c.channel)
   if(!src){src={id:id(),channel:c.channel,url,demo:!!c.demo};db.sources.push(src)}
-  let rival=db.competitor_products.find(p=>p.source===src.id&&p.name===c.name)
+  const sameOffer=c.offer?db.competitor_products.filter(p=>p.source===src.id&&p.offer===c.offer):[]
+  let rival=sameOffer[0]||db.competitor_products.find(p=>p.source===src.id&&p.name===c.name)
   if(!rival){rival={id:id(),source:src.id,name:c.name};db.competitor_products.push(rival)}
   for(const field of ['confidence','closeness'])requireValue(Number.isFinite(c[field])&&c[field]>=0&&c[field]<=100,'Некорректная оценка пары')
-  requireValue(!db.matches.some(m=>m.rival===rival.id&&m.own===own.id),'Эта пара уже добавлена')
+  const rivalIds=new Set([rival.id,...sameOffer.map(p=>p.id)])
+  requireValue(!db.matches.some(m=>m.own===own.id&&rivalIds.has(m.rival)),'Эта пара уже добавлена')
   const m={id:id(),own:own.id,rival:rival.id,status:'предложено',confidence:c.confidence,closeness:c.closeness,reason:c.reason,difference:c.difference}
   db.matches.push(m);return m
 }
 function packageChanged(a,b){
   const first=pack(a),second=pack(b)
   return Math.abs(first.amount-second.amount)>1e-8||first.unit!==second.unit||a.count!==b.count||String(a.configuration||'')!==String(b.configuration||'')
+}
+function validateObservation(input,rates){
+  pack(input)
+  requireValue(positive(input.price)&&Object.hasOwn(rates,input.currency),'Некорректная цена или неизвестная валюта')
 }
 function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
   find(db.competitor_products,rival)
@@ -49,7 +55,7 @@ function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
   if(manual)s.manual=true
   let previous=null
   if(s.status==='получено'){
-    pack(input);requireValue(positive(input.price)&&Object.hasOwn(db.settings.rates,input.currency),'Некорректная цена или неизвестная валюта')
+    validateObservation(input,db.settings.rates)
     for(const k of ['price','currency','net','count','unit'])s[k]=input[k]
     s.configuration=String(input.configuration||'').trim()
     const before=db.price_snapshots.filter(v=>v.rival===rival&&v.status==='получено').at(-1)
@@ -115,4 +121,4 @@ function seed(demo=true){
   }
   return db
 }
-module.exports={channels,statuses,positive,requireValue,pack,normalized,product,candidate,find,snapshot,rows,fixtures,demoCandidate,seed,sourceURL,id}
+module.exports={channels,statuses,positive,requireValue,pack,normalized,product,candidate,find,validateObservation,snapshot,rows,fixtures,demoCandidate,seed,sourceURL,id}
