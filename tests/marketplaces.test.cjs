@@ -12,3 +12,20 @@ test('Поиск маркетплейсов передаёт запрос и с�
   assert.deepEqual(result.offers.map(o=>o.market),['Ozon','Wildberries'])
   assert.ok(result.offers.every(o=>o.name==='Соевый соус'&&o.channel===channels[0]&&!o.url.includes('?')))
 })
+
+test('FarPost читает кириллицу из Windows-1251 и UTF-8',async()=>{
+  for(const [header,meta,legacy] of [
+    ['text/html; charset=windows-1251','',true],
+    ['text/html','<meta charset="windows-1251">',true],
+    ['text/html','',true],
+    ['text/html','',false]
+  ]){
+    const result=await regionalSearch('соус','farpost',async href=>{
+      const path=new URL(href).pathname
+      const title=legacy?Buffer.from([0xd1,0xee,0xf3,0xf1]):Buffer.from('Соус')
+      const html=Buffer.concat([Buffer.from(meta+'<a href="'+path+'sous-123.html">'),title,Buffer.from('</a>')])
+      return new Response(html,{headers:{'Content-Type':header}})
+    })
+    assert.deepEqual(result.offers.map(o=>o.name),['Соус','Соус'])
+  }
+})
