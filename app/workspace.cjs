@@ -266,6 +266,12 @@ function openWorkspace(dir,credentials){
         if(m.status==='подтверждено')m.approvedPack=next.price_snapshots.findLast(s=>s.rival===m.rival&&s.status==='получено'&&!s.outOfStock)||null
         break
       }
+      case 'deleteMatch':{
+        const match=D.find(next.matches,p.id)
+        D.requireValue(['подтверждено','приостановлено'].includes(match.status),'Пара должна быть в мониторинге')
+        next.matches=next.matches.filter(m=>m.id!==match.id)
+        break
+      }
       case 'archiveProduct':{
         D.find(next.own_products,p.id).archived=true
         if(next.lastDiscovery?.own===p.id){

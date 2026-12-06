@@ -32,7 +32,7 @@ function monitoringCard(s,row){
    <p>${packageText(last)} · ${row.price==null?'Удельная цена неизвестна':number(row.price)+' ₽/'+safe(row.unit)}</p>
    <small>Проверка · ${dt(row.time)} · ${receipt}</small>
    ${last?.manual?'<small>Цена введена вручную · '+dt(last.time)+'</small>':row.receipt==='недоступен'&&last?'<small>Последняя цена от '+dt(last.time)+'</small>':''}
-   <div class="watch-actions">${check}${btn('history','История',match.rival)}${btn('observation','Ввести цену',match.id)}</div>
+   <div class="watch-actions">${check}${btn('history','История',match.rival)}${btn('observation','Ввести цену',match.id)}${btn('removeMatch','Удалить пару',match.id)}</div>
  </article>`
 }
 
@@ -261,6 +261,12 @@ document.addEventListener('click',e=>{
  case 'history':popup('История · '+get(s.competitor_products,id).name,historyTable(id));break
  case 'observation':showObservation(id);break
  case 'inspect':inspect(id);break
+ case 'removeMatch':{
+   const row=s.rows.find(item=>item.match===id)
+   popup('Удалить пару из мониторинга?', '<p>«'+safe(row.own)+'» и «'+safe(row.rival)+'».</p><p>Мониторинг этой пары прекратится. История цен и решения сохранятся.</p>'+btn('close','Отмена')+' '+btn('deleteMatch','Удалить пару',id,true))
+   break
+ }
+ case 'deleteMatch':await mutate('deleteMatch',{id},'Пара удалена из мониторинга');break
  case 'product':showProduct(id);break
  case 'removeProduct':
    popup('Удалить «'+get(s.own_products,id).name+'» из ассортимента?', '<p>Мониторинг пар этого товара прекратится. История цен и решения сохранятся.</p>'+btn('close','Отмена')+' '+btn('archiveProduct','Удалить товар',id,true))

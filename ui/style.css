@@ -132,6 +132,7 @@ dialog .line { margin: 0 0 18px }
 .watch-card p,.watch-rule { font-size: 13px; margin: 4px 0 14px }
 .watch-actions { margin-top: auto; padding-top: 14px }
 .watch-actions button { padding: 5px 9px; font-size: 12px }
+.watch-actions button[data-work=removeMatch] { color: #973e22 }
 @media (max-width:640px) {
   .overview-totals { grid-template-columns: repeat(2,1fr) }
   .watch-card { padding: 16px }

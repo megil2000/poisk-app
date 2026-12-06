@@ -263,3 +263,26 @@ test('Excel сохраняет выбор, цены, ссылки и форму�
   assert.equal(book.getWorksheet('Параметры').getCell('B3').value,250)
  }finally{await fs.rm(dir,{recursive:true})}
 })
+
+test('Отчёт мониторинга показывает ручную цену рядом с товаром после сбоя автосбора',async()=>{
+ const D=require('../app/domain.cjs'),{report}=require('../app/report.cjs')
+ const db=D.seed(false),own=D.product(db,{name:'Кетчуп',min:190,max:210,net:600,count:1,unit:'г'})
+ const url='https://example.org/ketchup'
+ const match=D.candidate(db,{own:own.id,url,name:'Кетчуп томатный Heinz',channel:D.channels[0],confidence:90,closeness:80})
+ match.status='подтверждено'
+ D.snapshot(db,match.rival,{price:200,currency:'RUB',net:600,count:1,unit:'г'},'2026-12-06T05:04:00Z',{manual:true})
+ D.snapshot(db,match.rival,{status:'недоступен'},'2026-12-06T05:14:00Z')
+ const book=new Excel.Workbook()
+ await book.xlsx.load(await report(db))
+ const monitor=book.getWorksheet('Мониторинг')
+ assert.equal(monitor.getCell('C3').value,'Последняя цена упаковки')
+ assert.equal(monitor.getCell('B4').value,'Кетчуп томатный Heinz')
+ assert.equal(monitor.getCell('C4').value,200)
+ assert.equal(monitor.getCell('D4').value,'RUB')
+ assert.equal(monitor.getCell('E4').value,'Вручную')
+ assert.equal(monitor.getCell('F4').value.toISOString(),'2026-12-06T05:04:00.000Z')
+ assert.equal(monitor.getCell('G4').value,'недоступен')
+ assert.equal(monitor.getCell('I4').value,null)
+ assert.equal(monitor.getCell('O4').hyperlink,url)
+ assert.equal(book.getWorksheet('История').getCell('B4').value,200)
+})

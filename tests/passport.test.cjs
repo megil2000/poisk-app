@@ -132,6 +132,42 @@ test('Удаление товара сохраняет историю и пре�
  assert.deepEqual(after.price_snapshots,before.price_snapshots)
  await assert.rejects(w.run('discover',{own}),/удалён/)
 })
+test('Удаление наблюдаемой пары сохраняет историю и оставляет другие пары источника',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-delete-match-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const keys={get:()=>null},w=openWorkspace(dir,keys)
+ const firstOwn=(await w.run('switch')).own_products[0].id
+ const secondOwn=(await w.run('product',{name:'Другой соус',description:'Для салата'})).own_products.at(-1).id
+ let price=100
+ const fetch=t.mock.method(global,'fetch',async()=>Response.json({name:'Соевый соус',price,currency:'RUB',net:250,count:1,unit:'мл'}))
+ const {offers}=await w.run('offer',{offer:{name:'Соевый соус',url:'https://example.org/offer',manual:true,channel:D.channels[0]}})
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const first=(await w.run('propose',{own:firstOwn,id})).matches.at(-1)
+ const second=(await w.run('propose',{own:secondOwn,id})).matches.at(-1)
+ assert.equal(first.rival,second.rival)
+ for(const match of [first,second])await w.run('match',{id:match.id,status:'подтверждено'})
+ price=120
+ const {change_events}=await w.run('collect')
+ await w.run('decision',{event:change_events.at(-1).id,choice:'уточнить',comment:'Проверить цену'})
+ const {rows}=await w.run('deleteMatch',{id:first.id})
+ assert.deepEqual(rows.map(row=>row.match),[second.id])
+ price=140
+ assert.equal((await w.run('collect')).rows[0].last.price,140)
+ await w.run('match',{id:second.id,status:'приостановлено'})
+ await w.run('deleteMatch',{id:second.id})
+ const reopened=openWorkspace(dir,keys),before=reopened.view()
+ assert.equal(before.matches.length,0)
+ assert.equal(before.rows.length,0)
+ assert.equal(before.decisions.at(-1).comment,'Проверить цену')
+ assert.equal(before.price_snapshots.at(-1).price,140)
+ const collectedCalls=fetch.mock.callCount()
+ assert.deepEqual((await reopened.run('collect')).price_snapshots,before.price_snapshots)
+ assert.equal(fetch.mock.callCount(),collectedCalls)
+ const added=(await reopened.run('propose',{own:firstOwn,id})).matches.at(-1)
+ assert.notEqual(added.id,first.id)
+ assert.equal(added.rival,first.rival)
+})
 test('Поиск сохраняет более сорока предложений и повторно показывает сохранённые',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-many-'))
  t.after(()=>fs.rm(dir,{recursive:true}))

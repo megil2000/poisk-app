@@ -4,7 +4,15 @@ function reportData(db){
  const rivalName=id=>D.find(db.competitor_products,id).name
  const monitor=D.rows(db)
  return [
- ['Мониторинг',['Канал','Мой товар','Товар конкурента','₽ за единицу','Единица','К ориентиру','Пара','Получение','Время UTC','Фасовка своя','Источник','Последняя цена упаковки','Валюта','Последнее получение UTC'],monitor.map(r=>[r.channel,r.own,r.rival,r.price,r.unit,r.diff==null?null:r.diff/100,r.status,r.receipt,r.time?new Date(r.time):null,r.assumption?'Допущение':'Указана',r.url,r.last?.price,r.last?.currency,r.last?new Date(r.last.time):null])],
+ ['Мониторинг',[
+   'Мой товар','Товар конкурента','Последняя цена упаковки','Валюта','Как получена цена','Дата цены UTC',
+   'Автопроверка','Дата автопроверки UTC','Текущая удельная цена, ₽','Единица','К ориентиру',
+   'Пара','Канал','Фасовка своя','Источник'
+ ],monitor.map(r=>[
+   r.own,r.rival,r.last?.price,r.last?.currency,r.last?(r.last.manual?'Вручную':'Карточка / каталог'):null,
+   r.last?new Date(r.last.time):null,r.outOfStock?'Товара нет в наличии':r.receipt,r.time?new Date(r.time):null,
+   r.price,r.unit,r.diff==null?null:r.diff/100,r.status,r.channel,r.assumption?'Допущение':'Указана',r.url
+ ])],
  ['События',['Товар','Событие','Изменение','Время UTC'],db.change_events.map(e=>[rivalName(e.rival),e.type,e.pct==null?null:e.pct/100,new Date(e.time)])],
  ['История',['Товар','Цена упаковки','Валюта','Нетто','Единица','Количество','Статус','Время UTC','Ввод','Источник'],db.price_snapshots.map(s=>[rivalName(s.rival),s.price,s.currency,s.net,s.unit,s.count,s.status,new Date(s.time),s.manual?'Вручную':'',D.find(db.sources,D.find(db.competitor_products,s.rival).source).url])],
  ['Решения',['Товар','Событие','Решение','Комментарий','Время UTC'],db.decisions.map(d=>{const e=D.find(db.change_events,d.event);return [rivalName(e.rival),e.type,d.choice,d.comment,new Date(d.time)]})],
@@ -23,6 +31,7 @@ async function report(db,file){
     const cell=row.getCell(i+1)
     if(head==='Источник'&&cell.value)cell.value={text:'Открыть источник',hyperlink:cell.value}
     if(['К ориентиру','Изменение'].includes(head))cell.numFmt='0.0%'
+    if(['Последняя цена упаковки','Текущая удельная цена, ₽'].includes(head))cell.numFmt='#,##0.00'
     if(cell.value instanceof Date)cell.numFmt='dd.mm.yyyy hh:mm'
     cell.alignment={vertical:'middle',wrapText:true}
    })
