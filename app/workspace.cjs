@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path')
 const D=require('./domain.cjs'),S=require('./service.cjs')
-const {catalog,searchCatalog}=require('./comparison.cjs')
+const {catalog,catalogProductsAt,searchCatalog}=require('./comparison.cjs')
 const giga=require('./gigachat.cjs')
 const {regionalSearch}=require('./regional-search.cjs')
 const {webOffers}=require('./web-offers.cjs')
@@ -21,7 +21,14 @@ function openWorkspace(dir,credentials){
   function load(demo){
     const db=read(profileFile(demo),()=>D.seed(demo))
     db.offers||=[]
-    for(const shot of db.price_snapshots)if(shot.status==='получено')shot.rate??=db.settings.rates[shot.currency]
+    const stock=new Map()
+    for(const shot of db.price_snapshots){
+      if(D.isStockObservation(shot))stock.set(shot.rival,!!shot.outOfStock)
+      if(shot.status==='получено'){
+        shot.rate??=db.settings.rates[shot.currency]
+        if(shot.manual&&stock.get(shot.rival))shot.outOfStock=true
+      }
+    }
     if(!db.settings.providers.includes('GigaChat'))db.settings.providers.push('GigaChat')
     db.settings.gigaScope||=process.env.GIGACHAT_SCOPE||giga.scopes[0]
     if(!db.settings.passport){
@@ -101,6 +108,9 @@ function openWorkspace(dir,credentials){
     const found=next.offers.find(o=>o.url===offer.url&&(o.name===offer.name||(o.fromWeb&&offer.fromWeb)))
     if(found){
       if(found.fromWeb&&offer.fromWeb&&!damagedFarPostName(offer))found.name=offer.name
+      if(offer.sourceObservation&&(!found.sourceObservation||found.sourceObservation.time<=offer.sourceObservation.time)){
+        found.sourceObservation=offer.sourceObservation
+      }
       return found
     }
     const row={...offer,id:D.id(),approved:false}
@@ -203,14 +213,21 @@ function openWorkspace(dir,credentials){
       case 'propose':{
         const o=D.find(next.offers,p.id),own=activeProduct(next,p.own)
         D.requireValue(o.approved,'Сначала подтвердите источник')
-        let stockStatus
+        const catalogRows=catalogProductsAt(o.url)
+        const catalogId=catalogRows.find(row=>row.name===o.name)?.id
+        let initial=o.sourceObservation
         if(o.manual||o.fromWeb){
           try{
             const card=await readSource(o.url)
-            if(card?.status==='недоступен'&&card.outOfStock)stockStatus=card
+            if(catalogRows.length>1&&String(card?.name||'').trim().toLowerCase()!==o.name.trim().toLowerCase()){
+              throw Error('Карточка не соответствует товару')
+            }
+            if(card?.status==='недоступен'&&card.outOfStock)initial={...card,time:new Date().toISOString()}
             if(card&&card.status!=='недоступен'){
               D.validateObservation(card,next.settings.rates)
-              Object.assign(o,{name:card.name||o.name,size:card.net,unit:card.unit,count:card.count,price:card.price,currency:card.currency,configuration:card.configuration,observed:new Date().toISOString()})
+              const time=new Date().toISOString()
+              initial={...card,time,manual:false,rate:undefined}
+              Object.assign(o,{name:card.name||o.name,size:card.net,unit:card.unit,count:card.count,price:card.price,currency:card.currency,configuration:card.configuration,observed:time})
             }
           }catch{/* Неполные карточки остаются спорными до проверки. */}
         }
@@ -230,10 +247,14 @@ function openWorkspace(dir,credentials){
         const m=D.candidate(next,{...o,reason,difference,confidence,closeness,own:own.id,offer:o.id,demo:!!o.demo})
         const r=D.find(next.competitor_products,m.rival)
         Object.assign(r,{offer:o.id,checkName:o.id&&!o.manual})
+        if(catalogId)r.catalogId??=catalogId
         m.method=method
         const latest=next.price_snapshots.findLast(s=>s.rival===r.id)
-        if(stockStatus&&!latest?.outOfStock)D.snapshot(next,r.id,stockStatus)
-        else if(!latest&&o.price>0&&o.size>0){
+        if(initial?.status==='недоступен'&&initial.outOfStock){
+          if(!latest||!latest.outOfStock&&latest.time<=initial.time)D.snapshot(next,r.id,initial,initial.time)
+        }else if(!latest&&initial){
+          D.snapshot(next,r.id,initial,initial.time,{manual:initial.manual,rate:initial.rate})
+        }else if(!latest&&o.price>0&&o.size>0){
           D.snapshot(next,r.id,{price:o.price,currency:o.currency||'RUB',net:o.size,unit:o.unit,count:o.count||1,configuration:o.configuration},o.observed||(o.origin?.startsWith('Пример Excel')?'2026-12-05T00:00:00Z':new Date().toISOString()))
         }
         break
@@ -242,7 +263,7 @@ function openWorkspace(dir,credentials){
         const m=D.find(next.matches,p.id);D.requireValue(D.statuses.includes(p.status),'Неизвестный статус')
         activeProduct(next,m.own)
         m.status=p.status;m.pauseReason=''
-        if(m.status==='подтверждено')m.approvedPack=next.price_snapshots.filter(s=>s.rival===m.rival&&s.status==='получено').at(-1)||null
+        if(m.status==='подтверждено')m.approvedPack=next.price_snapshots.findLast(s=>s.rival===m.rival&&s.status==='получено'&&!s.outOfStock)||null
         break
       }
       case 'archiveProduct':{
@@ -276,7 +297,7 @@ function openWorkspace(dir,credentials){
         activeProduct(next,match.own)
         D.requireValue(['подтверждено','приостановлено'].includes(match.status),'Пара должна быть в мониторинге')
         const {price,currency,net,unit,count,configuration}=p
-        D.snapshot(next,match.rival,{price,currency,net,unit,count,configuration},new Date().toISOString(),true)
+        D.snapshot(next,match.rival,{price,currency,net,unit,count,configuration},undefined,{manual:true})
         break
       }
       case 'collect':await S.collect(next);break

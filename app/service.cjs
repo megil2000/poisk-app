@@ -1,5 +1,6 @@
 const D=require('./domain.cjs')
 const {readSource}=require('./feed.cjs')
+const {catalogProductsAt}=require('./comparison.cjs')
 const giga=require('./gigachat.cjs')
 const priceFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
 const providers={
@@ -93,7 +94,13 @@ async function collect(db){
         obs=await readSource(src.url)
         offer=db.offers?.find(o=>o.id===rival.offer)
         title=typeof obs.name==='string'?obs.name.trim():''
-        if(obs.status!=='недоступен'&&rival.checkName&&!offer?.fromWeb&&title.toLowerCase()!==rival.name.trim().toLowerCase())throw Error('Карточка не соответствует товару')
+        const catalogRows=catalogProductsAt(src.url)
+        const sharedURL=catalogRows.length>1
+        const hasProductData=obs.status!=='недоступен'||obs.outOfStock&&(title||sharedURL)
+        if(hasProductData&&(sharedURL||rival.checkName&&!offer?.fromWeb)&&title.toLowerCase()!==rival.name.trim().toLowerCase()){
+          throw Error('Карточка не соответствует товару')
+        }
+        rival.catalogId??=catalogRows.find(row=>row.name===rival.name)?.id
       }
       D.snapshot(db,rid,obs)
       if(obs.status!=='недоступен'&&title&&offer?.fromWeb)rival.name=offer.name=title

@@ -92,6 +92,156 @@ test('Каталожная строка и её старая копия полу
  assert.equal(book.getWorksheet('Товары').getCell('H2').value,null)
  assert.deepEqual(restored.run('choose',{id:legacyId,add:false}),[])
 })
+test('Переименование веб-карточки сохраняет связь с выбранной строкой каталога',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-renamed-catalog-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+ const {openSelection}=require('../app/selection.cjs')
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=(await w.run('switch')).own_products[0].id
+ const item=catalog.find(row=>row.id==='example-7')
+ let name=item.name,price=180
+ t.mock.method(global,'fetch',async()=>Response.json({name,price,net:item.size,unit:item.unit,count:1,currency:'RUB'}))
+ const selection=openSelection(dir)
+ selection.run('choose',{id:item.id,add:true})
+ const {offers}=await w.run('offer',{offer:{...item,channel:D.channels[0],fromWeb:true}})
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const match=(await w.run('propose',{own,id})).matches.at(-1)
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ name+=' · скидка'
+ price=190
+ await w.run('collect')
+ assert.deepEqual(openSelection(dir).rows().map(row=>[row.id,row.name,row.price]),[[item.id,name,190]])
+ assert.equal(selection.run('search',{query:''}).filter(row=>row.url===item.url).length,1)
+})
+
+test('Ответ по одному товару на общей ссылке не меняет остаток другого',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-shared-source-stock-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=(await w.run('switch')).own_products[0].id
+ const [item,neighbor]=catalog
+ let card={name:neighbor.name,status:'недоступен',outOfStock:true}
+ t.mock.method(global,'fetch',async()=>Response.json(card))
+ const {offers}=await w.run('offer',{offer:{...item,channel:D.channels[0],fromWeb:true}})
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const match=(await w.run('propose',{own,id})).matches.at(-1)
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ let row=(await w.run('collect')).rows.find(row=>row.match===match.id)
+ assert.equal(row.outOfStock,false)
+ assert.equal(row.last.price,item.price)
+ assert.equal(row.rival,item.name)
+ card={...card,name:item.name}
+ row=(await w.run('collect')).rows.find(row=>row.match===match.id)
+ assert.equal(row.outOfStock,true)
+})
+
+test('Открытое сравнение обновляет цену после автосбора',async()=>{
+ const vm=require('node:vm')
+ const nodes=new Map()
+ const document={
+   querySelector(selector){
+     if(!nodes.has(selector))nodes.set(selector,{value:'',classList:{toggle(){}}})
+     return nodes.get(selector)
+   },
+   querySelectorAll:()=>[],
+   addEventListener(){}
+ }
+ let price=100,refresh
+ const selected=()=>[{id:'test',name:'Соус',price}]
+ const monitor={
+   async call(type){
+     if(type==='watch:view')return {settings:{minutes:15},rows:[],matches:[],attention_rules:[{threshold:5}]}
+     return selected()
+   },
+   onRefresh(callback){refresh=callback}
+ }
+ const context=vm.createContext({document,window:{monitor},clearTimeout})
+ for(const name of ['view.js','actions.js']){
+   vm.runInContext(await fs.readFile(path.join(__dirname,'../ui',name),'utf8'),context)
+ }
+ await document.querySelector('#compareTab').onclick()
+ assert.match(document.querySelector('#comparison').innerHTML,/100 ₽/)
+ price=120
+ await refresh()
+ assert.match(document.querySelector('#comparison').innerHTML,/120 ₽/)
+})
+test('Перенос из сравнения сохраняет мультиупаковку, валюту и курс наблюдения',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-transfer-pack-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+ const {openSelection}=require('../app/selection.cjs')
+ const w=openWorkspace(dir,{get:()=>null})
+ const channel=D.channels[0],name='Соус мультиупаковка',url='https://example.org/offer'
+ const original={name,price:2,currency:'USD',net:100,count:2,unit:'мл',configuration:'с дозатором'}
+ t.mock.method(global,'fetch',async()=>Response.json(original))
+ async function add(own,offer){
+   const {offers}=await w.run('offer',{offer})
+   const id=offers.find(row=>row.url===url).id
+   await w.run('approve',{id})
+   return (await w.run('propose',{own,id})).matches.at(-1)
+ }
+ const own=(await w.run('switch')).own_products[0].id
+ await add(own,{name,url,channel,manual:true})
+ const selected=openSelection(dir).run('search',{query:name}).find(row=>row.url===url)
+ assert.equal(selected.size,200)
+ assert.equal(selected.price,180)
+ const demoOwn=(await w.run('switch')).own_products[0].id
+ await w.run('settings',{minutes:0,threshold:5,usd:100,cny:12,provider:'DeepSeek'})
+ const moved=await add(demoOwn,{...selected,channel})
+ const initial=w.view().price_snapshots.find(shot=>shot.rival===moved.rival)
+ for(const field of ['price','currency','net','count','unit','configuration'])assert.equal(initial[field],original[field])
+ assert.equal(initial.rate,90)
+ assert.equal(initial.time,selected.observed)
+ await w.run('match',{id:moved.id,status:'подтверждено'})
+ const state=await w.run('collect')
+ assert.equal(state.rows.find(row=>row.match===moved.id).status,'подтверждено')
+ assert.ok(!state.change_events.some(event=>event.rival===moved.rival&&event.type==='Фасовка изменилась'))
+})
+
+test('Ручная цена не возвращает товар без остатка в сравнение и XLSX',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-transfer-stock-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=(await w.run('switch')).own_products[0].id
+ await w.run('product',{id:own,name:'Мидикам',min:100,max:150,net:250,unit:'мл',count:1})
+ const url='https://example.org/offer',name='Соус для проверки остатка'
+ let card={name,price:125,currency:'RUB',net:250,count:1,unit:'мл'}
+ t.mock.method(global,'fetch',async()=>card?Response.json(card):new Response(null,{status:503}))
+ const {offers}=await w.run('offer',{offer:{url,name,channel:D.channels[0],manual:true}})
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const match=(await w.run('propose',{own,id})).matches.at(-1)
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ const selection=require('../app/selection.cjs').openSelection(dir)
+ const item=selection.run('search',{query:name}).find(row=>row.url===url)
+ selection.run('choose',{id:item.id,add:true})
+ const original=card
+ card={status:'недоступен',outOfStock:true}
+ await w.run('collect')
+ card=null
+ await w.run('collect')
+ const state=await w.run('observation',{...original,match:match.id,price:100})
+ assert.equal(state.price_snapshots.at(-1).price,100)
+ const row=state.rows.find(row=>row.match===match.id)
+ assert.equal(row.outOfStock,true)
+ assert.equal(row.diff,null)
+ assert.equal(row.price,null)
+ assert.equal(state.change_events.at(-1).type,'Источник недоступен')
+ assert.equal(selection.rows()[0].price,null)
+ const book=new Excel.Workbook()
+ await book.xlsx.load(await exportComparison(selection.rows()))
+ assert.equal(book.getWorksheet('Товары').getCell('G2').value,null)
+ card={...original,price:150}
+ const restored=await w.run('collect')
+ assert.equal(restored.rows.find(row=>row.match===match.id).outOfStock,false)
+ assert.equal(selection.rows()[0].price,150)
+ assert.ok(Math.abs(restored.change_events.findLast(event=>event.type==='Изменение удельной цены').pct-20)<1e-8)
+})
 test('Поиск и сравнение по условиям исходного листа',()=>{
  assert.equal(catalog.length,37)
  assert.ok(searchCatalog(catalog,'prb wildberries').length)

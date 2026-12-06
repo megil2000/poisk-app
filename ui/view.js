@@ -5,6 +5,7 @@ const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<
 const number=v=>v==null?'—':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2})
 let selected=[],results=[],comparison=false,sequence=0,workspacePage='monitor'
 let noticeTimer,searchStatus='idle'
+let selectionRequest=0,selectionChanges=0
 function notice(text,timeout=0){
  clearTimeout(noticeTimer)
  $('#status').textContent=text
@@ -48,17 +49,27 @@ async function search(){
   }catch(e){if(ticket!==sequence)return;$('#found').textContent='Поиск не выполнен';notice(e.message)}
   draw()
 }
+async function refreshComparison(){
+  if(selectionChanges)return
+  const ticket=++selectionRequest
+  const rows=await call('state')
+  if(ticket!==selectionRequest)return
+  selected=rows
+  if(!workspacePage&&comparison)draw()
+}
 $('#searchForm').onsubmit=e=>{e.preventDefault();search()}
 $('#findTab').onclick=()=>{workspacePage='';comparison=false;notice('');draw();$('#query').focus()}
 $('#compareTab').onclick=async()=>{
   workspacePage='';comparison=true;notice('');draw()
-  try{selected=await call('state');draw()}catch(err){notice(err.message)}
+  try{await refreshComparison()}catch(err){notice(err.message)}
 }
 document.addEventListener('change',async e=>{
   if(!e.target.matches('[data-id]'))return
   const box=e.target;box.disabled=true
+  selectionChanges++;selectionRequest++
   try{selected=await call('choose',{id:box.dataset.id,add:box.checked});notice('')}
   catch(err){notice(err.message)}
+  finally{selectionChanges--}
   draw()
 })
 document.addEventListener('click',async e=>{
@@ -69,4 +80,4 @@ $('#export').onclick=async()=>{
   try{const file=await call('export');if(file)notice('Сохранено: '+file)}catch(err){notice(err.message)}
   finally{$('#export').disabled=!selected.length}
 }
-call('state').then(rows=>{selected=rows;search()}).catch(e=>notice(e.message))
+refreshComparison().then(search).catch(e=>notice(e.message))

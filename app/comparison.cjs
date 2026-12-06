@@ -1,7 +1,14 @@
 const Excel = require('exceljs')
 const catalog = require('./catalog.json')
+const catalogByURL = new Map()
+for (const item of catalog) {
+  const url = new URL(item.url).href
+  if (!catalogByURL.has(url)) catalogByURL.set(url, [])
+  catalogByURL.get(url).push(item)
+}
 
 const text = value => String(value ?? '').toLocaleLowerCase('ru').replaceAll('ё', 'е')
+const catalogProductsAt = url => catalogByURL.get(url) || []
 function searchCatalog(products, query) {
   const words = text(query).trim().split(/\s+/)
   return products.filter(product => {
@@ -52,4 +59,4 @@ async function exportComparison(products, file) {
   }
   return file ? book.xlsx.writeFile(file) : book.xlsx.writeBuffer()
 }
-module.exports={catalog,values,searchCatalog,exportComparison}
+module.exports={catalog,catalogProductsAt,values,searchCatalog,exportComparison}

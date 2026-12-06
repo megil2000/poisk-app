@@ -23,7 +23,7 @@ function monitoringCard(s,row){
  const last=row.last
  const price=last?number(last.price)+' '+safe(last.currency):'—'
  const relative=row.diff==null?(paused?'На проверке':'Нет сравнения'):row.diff===0?'Такая же':(row.diff>0?'Дороже на ':'Дешевле на ')+number(Math.abs(row.diff))+' %'
- const receipt=safe(row.receipt)
+ const receipt=row.outOfStock?'Товара нет в наличии':safe(row.receipt)
  const check=paused?btn('inspect','Проверить пару',match.id,true):''
  return `<article class="watch-card ${paused?'needs-review':''}">
    <div class="watch-top"><small>${safe(row.channel)}</small><span class="pair-status ${paused?'paused':'confirmed'}">${safe(row.status)}</span></div>
@@ -41,7 +41,7 @@ function monitoring(s){
    ['Пар в мониторинге',s.rows.length],
    ['Ждут подтверждения',s.matches.filter(m=>m.status==='предложено').length],
    ['На паузе',s.rows.filter(r=>r.status==='приостановлено').length],
-   ['Пар без связи с сайтом',s.rows.filter(r=>r.receipt==='недоступен').length]
+   ['Пар без связи с сайтом',s.rows.filter(r=>r.receipt==='недоступен'&&!r.outOfStock).length]
  ]
  const schedule=s.settings.minutes?'Автосбор каждые '+s.settings.minutes+' мин':'Сбор вручную'
  return `<section class="monitor-overview"><div class="overview-heading"><h1>Мониторинг конкурентов</h1>
@@ -323,6 +323,12 @@ document.addEventListener('submit',e=>{
  }
  })
 })
-async function refreshWorkspace(){workspaceState=await wcall('view');if(!$('#detail').open&&!document.activeElement?.closest('form'))renderWorkspace()}
+async function refreshWorkspace(){
+ workspaceState=await wcall('view')
+ if(!$('#detail').open&&!document.activeElement?.closest('form')){
+   if(!workspacePage&&comparison)await refreshComparison()
+   else renderWorkspace()
+ }
+}
 window.monitor.onRefresh(()=>refreshWorkspace().catch(e=>notice(e.message)))
 refreshWorkspace().catch(e=>notice(e.message))

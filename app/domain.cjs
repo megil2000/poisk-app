@@ -51,20 +51,31 @@ function validateObservation(input,rates){
   pack(input)
   requireValue(positive(input.price)&&Object.hasOwn(rates,input.currency),'Некорректная цена или неизвестная валюта')
 }
-function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
+function isStockObservation(shot){
+  return !shot.manual&&(shot.status==='получено'||shot.outOfStock)
+}
+function snapshot(db,rival,input,time=new Date().toISOString(),{manual=false,rate}={}){
   find(db.competitor_products,rival)
   const prev=db.price_snapshots.findLast(s=>s.rival===rival&&!s.manual)
   const s={id:id(),rival,time,status:input.status==='недоступен'?'недоступен':'получено',price:null,currency:null,net:null,count:null,unit:null}
   if(s.status==='недоступен'&&input.outOfStock)s.outOfStock=true
   const events=[]
-  if(manual)s.manual=true
+  if(manual){
+    s.manual=true
+    const stock=db.price_snapshots.findLast(shot=>shot.rival===rival&&isStockObservation(shot))
+    if(stock?.outOfStock)s.outOfStock=true
+  }
   let previous=null
   if(s.status==='получено'){
     validateObservation(input,db.settings.rates)
     for(const k of ['price','currency','net','count','unit'])s[k]=input[k]
-    s.rate=db.settings.rates[s.currency]
+    s.rate=positive(rate)?rate:db.settings.rates[s.currency]
     s.configuration=String(input.configuration||'').trim()
-    const before=db.price_snapshots.filter(v=>v.rival===rival&&v.status==='получено').at(-1)
+    if(s.outOfStock){
+      db.price_snapshots.push(s)
+      return s
+    }
+    const before=db.price_snapshots.findLast(v=>v.rival===rival&&v.status==='получено'&&!v.outOfStock)
     previous=before
     for(const m of db.matches.filter(m=>m.rival===rival&&m.status==='подтверждено'&&!find(db.own_products,m.own).archived)){
       const basis=m.approvedPack||before
@@ -91,15 +102,16 @@ function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
 function rows(db){
   return db.matches.filter(m=>['подтверждено','приостановлено'].includes(m.status)&&!find(db.own_products,m.own).archived).map(m=>{
     const own=find(db.own_products,m.own), rival=find(db.competitor_products,m.rival),src=find(db.sources,rival.source)
-    const s=db.price_snapshots.filter(v=>v.rival===rival.id).at(-1)
-    const check=s?.manual?db.price_snapshots.findLast(v=>v.rival===rival.id&&!v.manual):s
-    const available=s?.status==='получено', unit=available?pack(s).unit:null
+    const shots=db.price_snapshots.filter(v=>v.rival===rival.id)
+    const s=shots.at(-1),check=shots.findLast(v=>!v.manual)
+    const outOfStock=!!shots.findLast(isStockObservation)?.outOfStock
+    const available=s?.status==='получено'&&!outOfStock, unit=available?pack(s).unit:null
     const rub=available?observedRub(s,db.settings.rates):null
     const price=rub===null?null:rub/pack(s).amount
     const baseline=own.net&&own.min?normalized((own.min+own.max)/2,'RUB',own,db.settings.rates):null
-    const last=db.price_snapshots.filter(v=>v.rival===rival.id&&v.status==='получено').at(-1)
+    const last=shots.findLast(v=>v.status==='получено')
     const diff=m.status==='подтверждено'&&baseline&&price!==null&&unit===pack(own).unit?(price/baseline-1)*100:null
-    return {match:m.id,last,baseline,own:own.name,rival:rival.name,channel:src.channel,url:src.url,price,unit,diff,status:m.status,receipt:check?.status||'нет данных',time:check?.time,assumption:own.assumption}
+    return {match:m.id,last,baseline,own:own.name,rival:rival.name,channel:src.channel,url:src.url,price,unit,diff,outOfStock,status:m.status,receipt:check?.status||'нет данных',time:check?.time,assumption:own.assumption}
   })
 }
 const fixtures=[
@@ -128,4 +140,4 @@ function seed(demo=true){
   }
   return db
 }
-module.exports={channels,statuses,positive,requireValue,pack,normalized,observedRub,product,candidate,find,validateObservation,snapshot,rows,fixtures,demoCandidate,seed,sourceURL,id}
+module.exports={channels,statuses,positive,requireValue,pack,normalized,observedRub,product,candidate,find,validateObservation,isStockObservation,snapshot,rows,fixtures,demoCandidate,seed,sourceURL,id}
