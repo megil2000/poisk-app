@@ -10,11 +10,16 @@ const {report} = require('./report.cjs')
 const {exportComparison} = require('./comparison.cjs')
 
 const port = Number(process.env.PORT || 4173)
-const origin = 'http://127.0.0.1:'+port
+const localOrigin = 'http://127.0.0.1:'+port
+const publicOrigin = process.env.SREZ_WEB_ORIGIN ? new URL(process.env.SREZ_WEB_ORIGIN) : null
+if(publicOrigin&&(publicOrigin.protocol!=='https:'||publicOrigin.href!==publicOrigin.origin+'/')){
+  throw Error('SREZ_WEB_ORIGIN должен быть HTTPS-адресом сайта без пути, параметров и учётных данных')
+}
+const allowedOrigins = new Map([localOrigin,publicOrigin?.origin].filter(Boolean).map(value=>[new URL(value).host,value]))
 const ui = path.join(__dirname,'../ui')
 const dir = process.env.SREZ_WEB_DATA || path.join(os.homedir(),'.srez-web')
 const assets = {'/':'index.html','/actions.js':'actions.js','/view.js':'view.js','/style.css':'style.css','/browser.js':'browser.js'}
-let workspace, selection, timer
+let workspace, selection
 const listeners = new Set()
 
 function credentials(){
@@ -36,20 +41,9 @@ function credentials(){
   }
 }
 
-function schedule(){
-  clearTimeout(timer)
-  const minutes=workspace.view().settings.minutes
-  if(minutes)timer=setTimeout(async()=>{
-    try{
-      await workspace.run('collect')
-      for(const res of listeners)res.write('data: refresh\n\n')
-    }catch(error){console.error(error.message)}
-    finally{schedule()}
-  },minutes*60000)
-}
-
 async function serve(req,res){
-  if(req.headers.host!==new URL(origin).host ||
+  const origin=allowedOrigins.get(req.headers.host)
+  if(!origin ||
      (req.headers.origin && req.headers.origin!==origin)){
     res.writeHead(403).end()
     return
@@ -92,11 +86,8 @@ async function serve(req,res){
   }
   let result
   if(type==='open')result=sourceURL(selection.url(p.id))
-  else if(type.startsWith('watch:')){
-    const name=type.slice(6)
-    result=await workspace.run(name,p)
-    if(['settings','switch'].includes(name))schedule()
-  }else result=selection.run(type,p)
+  else if(type.startsWith('watch:'))result=await workspace.run(type.slice(6),p)
+  else result=selection.run(type,p)
   res.setHeader('Content-Type','application/json; charset=utf-8')
   res.end(JSON.stringify(result))
 }
@@ -110,6 +101,8 @@ server.listen(port,'127.0.0.1',()=>{
   fs.mkdirSync(dir,{recursive:true,mode:0o700})
   workspace=openWorkspace(dir,credentials())
   selection=openSelection(dir)
-  schedule()
-  console.log('Срез — '+origin)
+  workspace.startAutoCollect(()=>{
+    for(const res of listeners)res.write('data: refresh\n\n')
+  })
+  console.log('Срез — '+(publicOrigin?.origin||localOrigin))
 })

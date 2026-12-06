@@ -42,6 +42,27 @@ test('HTML Product и явная фасовка',()=>{
  assert.equal(readFeed(html).net,250);assert.equal(readFeed(html).unit,'мл')
  assert.throws(()=>readFeed('<html></html>'))
 })
+test('Карточка без остатка останавливает сравнение до появления товара',async t=>{
+ const db=D.seed(false),own=D.product(db,{name:'Соус',min:100,max:150,net:250,count:1,unit:'мл'}).id
+ const match=D.candidate(db,{own,url:'https://example.org/offer',name:'Соевый',channel:D.channels[0],confidence:90,closeness:80})
+ match.status='подтверждено'
+ let availability='https://schema.org/InStock',price=100
+ t.mock.method(global,'fetch',async()=>new Response('<script type="application/ld+json">'+JSON.stringify({
+   '@type':'Product',name:'Соевый',size:{value:250,unitCode:'MLT'},offers:{price,priceCurrency:'RUB',availability}
+ })+'</script>'))
+ await S.collect(db)
+ availability='https://schema.org/OutOfStock'
+ price=60
+ await S.collect(db)
+ const [row]=D.rows(db)
+ assert.equal(row.last.price,100)
+ assert.equal(row.diff,null)
+ assert.equal(db.price_snapshots.at(-1).outOfStock,true)
+ availability='https://schema.org/InStock'
+ await S.collect(db)
+ assert.equal(D.rows(db)[0].last.price,60)
+ assert.ok(db.change_events.some(event=>event.type==='Источник снова доступен'))
+})
 test('Рабочий сбор, предложения и резервный ИИ с подменённым транспортом',async()=>{
  const db=D.seed(false),own=D.product(db,{name:'Соус',min:100,max:150,net:250,count:1,unit:'мл'}).id
  const url='https://example.org/offer',saved=global.fetch

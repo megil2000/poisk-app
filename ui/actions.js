@@ -129,7 +129,12 @@ function review(s){
 function assortment(s){return '<div class="line"><h1>Мой ассортимент</h1>'+btn('product','Добавить товар','',true)+'</div>'+grid(['Название','Описание','Цена упаковки','Фасовка',''],s.own_products.filter(p=>!p.archived).map(p=>[safe(p.name),safe(p.description)||'—',p.min?number(p.min)+'–'+number(p.max)+' ₽':'—',packageText(p)+(p.assumption?'<small>Допущение</small>':''),btn('product','Изменить',p.id)+' '+btn('removeProduct','Удалить',p.id)]))}
 function eventInfo(s,e){
  const rival=get(s.competitor_products,e.rival),src=get(s.sources,rival.source),current=get(s.price_snapshots,e.snapshot),prior=get(s.price_snapshots,e.previous)||s.price_snapshots.filter(a=>a.rival===e.rival&&a.status==='получено'&&a.time<e.time).at(-1)
- const describe=x=>x?.status==='получено'?number(x.price)+' '+safe(x.currency)+' · '+packageText(x):'нет цены'
+ const describe=x=>{
+   if(x?.status!=='получено')return 'нет цены'
+   const currency=x.currency==='RUB'?'₽':safe(x.currency)
+   const converted=x.currency!=='RUB'&&x.packRub!=null?' ('+number(x.packRub)+' ₽)':''
+   return number(x.price)+' '+currency+converted+' · '+packageText(x)
+ }
  return {rival,src,text:describe(prior)+' → '+describe(current)}
 }
 function currentComparisons(s,rival){

@@ -11,6 +11,7 @@ function damagedFarPostName(offer){
 }
 
 function openWorkspace(dir,credentials){
+  const profileFile=demo=>demo?'demo.json':'work.json'
   const read=(name,init)=>fs.existsSync(path.join(dir,name))?JSON.parse(fs.readFileSync(path.join(dir,name),'utf8')):init()
   function write(name,data){
     const file=path.join(dir,name)
@@ -18,8 +19,9 @@ function openWorkspace(dir,credentials){
     fs.renameSync(file+'.tmp',file)
   }
   function load(demo){
-    const db=read(demo?'demo.json':'work.json',()=>D.seed(demo))
+    const db=read(profileFile(demo),()=>D.seed(demo))
     db.offers||=[]
+    for(const shot of db.price_snapshots)if(shot.status==='получено')shot.rate??=db.settings.rates[shot.currency]
     if(!db.settings.providers.includes('GigaChat'))db.settings.providers.push('GigaChat')
     db.settings.gigaScope||=process.env.GIGACHAT_SCOPE||giga.scopes[0]
     if(!db.settings.passport){
@@ -38,8 +40,43 @@ function openWorkspace(dir,credentials){
     return db
   }
   let db=load(read('profile.json',()=>({demo:true})).demo),queue=Promise.resolve()
-  const file=()=>db.settings.demo?'demo.json':'work.json'
-  write(file(),db)
+  write(profileFile(db.settings.demo),db)
+  const timers=new Map()
+  let onAutoCollect
+  function enqueue(task){
+    const job=queue.then(task)
+    queue=job.catch(()=>{})
+    return job
+  }
+  function schedule(demo,minutes){
+    if(!onAutoCollect)return
+    clearTimeout(timers.get(demo))
+    timers.delete(demo)
+    if(!minutes)return
+    const timer=setTimeout(()=>enqueue(async()=>{
+      if(timers.get(demo)!==timer)return
+      let interval=minutes
+      try{
+        const active=db.settings.demo===demo
+        const next=active?structuredClone(db):load(demo)
+        interval=next.settings.minutes
+        if(!interval)return
+        await S.collect(next)
+        write(profileFile(demo),next)
+        if(active)db=next
+        onAutoCollect()
+      }catch(error){console.error(error.message)}
+      finally{schedule(demo,interval)}
+    }),minutes*60000)
+    timers.set(demo,timer)
+  }
+  function startAutoCollect(notify){
+    onAutoCollect=notify
+    for(const demo of [true,false]){
+      if(demo===db.settings.demo)schedule(demo,db.settings.minutes)
+      else if(fs.existsSync(path.join(dir,profileFile(demo))))schedule(demo,load(demo).settings.minutes)
+    }
+  }
   const key=name=>credentials.get(db.settings.secrets?.[name])
   const hasAI=()=>db.settings.providers.some(n=>db.settings.secrets?.[n]||process.env[S.providers[n][2]])
   function view(){
@@ -49,9 +86,9 @@ function openWorkspace(dir,credentials){
       : o)
     const price_snapshots=db.price_snapshots.map(s=>{
       if(s.status!=='получено')return s
-      const {unit}=D.pack(s)
-      const price=D.normalized(s.price,s.currency,s,settings.rates)
-      return {...s,packRub:s.price*settings.rates[s.currency],unitPrice:price,baseUnit:unit}
+      const {unit,amount}=D.pack(s)
+      const packRub=D.observedRub(s,settings.rates)
+      return {...s,packRub,unitPrice:packRub===null?null:packRub/amount,baseUnit:unit}
     })
     const activeOwn=new Set(db.own_products.filter(p=>!p.archived).map(p=>p.id))
     return {...db,matches:db.matches.filter(m=>activeOwn.has(m.own)),offers,price_snapshots,settings:{...settings,hasAI:!!hasAI(),hasWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,configured:Object.fromEntries(db.settings.providers.map(n=>[n,!!(secrets?.[n]||process.env[S.providers[n][2]])]))},rows:D.rows(db)}
@@ -77,18 +114,22 @@ function openWorkspace(dir,credentials){
   async function discover(next,p){
     const own=activeProduct(next,p.own)
     let query=String(p.query||'').trim(),origin='Поиск по каталогу'
+    let useAI=hasAI(),aiUnavailable=false
     const regional=['regional','farpost','shops','marketplaces'].includes(p.coverage)
     if(!query&&regional&&own.name==='Мидикам')query='соус'
-    if(!query&&hasAI()){
-      const response=await S.ai(db,key,'Предложи короткий поисковый запрос для конкурирующих товаров на русском языке. JSON {query:строка}. Товар: '+JSON.stringify([own.name,own.description]),'query')
-      query=String(response.data.query||'').slice(0,100)
-      if(regional)query=query.replace(/(?:конкурирующ[а-яё]*|конкурентн[а-яё]*|товары|аналоги)(?=\s|$)/gi,'').replace(/майонезы/gi,'майонез').replace(/\s+/g,' ').trim()
-      origin=response.provider
+    if(!query&&useAI){
+      try{
+        const response=await S.ai(db,key,'Предложи короткий поисковый запрос для конкурирующих товаров на русском языке. JSON {query:строка}. Товар: '+JSON.stringify([own.name,own.description]),'query')
+        D.requireValue(typeof response.data.query==='string'&&response.data.query.trim(),'ИИ не вернул поисковый запрос')
+        query=response.data.query.trim().slice(0,100)
+        if(regional)query=query.replace(/(?:конкурирующ[а-яё]*|конкурентн[а-яё]*|товары|аналоги)(?=\s|$)/gi,'').replace(/майонезы/gi,'майонез').replace(/\s+/g,' ').trim()
+      }catch{
+        useAI=false
+        aiUnavailable=true
+      }
     }
     query||=own.name==='Мидикам'?'соус':own.name
-    const exact=searchCatalog(catalog,query)
-    // Let the model consider semantic alternatives when a generated query is too specific.
-    let list=hasAI()?[...new Set([...exact,...catalog])]:exact
+    let list=searchCatalog(catalog,query)
     next.regionalReports=[]
     next.lastDiscovery={query,coverage:p.coverage||'catalog',own:own.id,inputQuery:String(p.query||''),web:!!p.web,offerIds:[]}
     if(regional){
@@ -101,23 +142,33 @@ function openWorkspace(dir,credentials){
       const live=await webOffers(query,process.env.BRAVE_SEARCH_API_KEY)
       list=[...live,...list.filter(o=>!live.some(item=>item.url===o.url))]
     }
-    if(!regional&&next.settings.demo&&!hasAI()&&/соус|миди/i.test(query)){
+    if(useAI){
+      // Include semantic alternatives without expanding the local fallback.
+      const candidates=regional?list:[...new Set([...list,...catalog.filter(o=>!list.some(item=>item.fromWeb&&item.url===o.url))])]
+      const selected=[]
+      let provider=origin
+      try{
+        for(let offset=0;offset<candidates.length;offset+=40){
+          const batch=candidates.slice(offset,offset+40)
+          const result=await S.ai(db,key,'Выбери все подходящие конкурирующие товары для '+JSON.stringify([own.name,own.description])+'. Запрос пользователя: '+JSON.stringify(query)+'. Учитывай запрос, назначение и различия. Если релевантных товаров нет, верни пустой список. Верни JSON {ids:[индексы]} из списка '+JSON.stringify(batch.map((o,i)=>[i,o.name,o.type,o.market])),'selection')
+          D.requireValue(Array.isArray(result.data.ids),'ИИ не вернул список товаров')
+          selected.push(...[...new Set(result.data.ids)].filter(i=>Number.isInteger(i)&&i>=0&&i<batch.length).map(i=>batch[i]))
+          provider=result.provider
+        }
+        list=selected
+        origin=provider
+      }catch{
+        useAI=false
+        aiUnavailable=true
+      }
+    }
+    if(!regional&&next.settings.demo&&!useAI&&/соус|миди/i.test(query)){
       const sample=D.demoCandidate(5,own.id)
       list.unshift({...sample,market:'FarPost · учебный источник',origin:'Учебный сценарий',size:330,unit:'мл',price:350})
     }
-    if(regional&&!list.length)return 'Региональный поиск завершён. Проверьте результаты по площадкам.'
-    if(!list.length)return 'Ничего не найдено. Измените запрос или добавьте ссылку на товар.'
-    if(hasAI()){
-      const selected=[]
-      for(let offset=0;offset<list.length;offset+=40){
-        const batch=list.slice(offset,offset+40)
-        const result=await S.ai(db,key,'Выбери все подходящие конкурирующие товары для '+JSON.stringify([own.name,own.description])+'. Запрос пользователя: '+JSON.stringify(query)+'. Учитывай запрос, назначение и различия. Если релевантных товаров нет, верни пустой список. Верни JSON {ids:[индексы]} из списка '+JSON.stringify(batch.map((o,i)=>[i,o.name,o.type,o.market])),'selection')
-        D.requireValue(Array.isArray(result.data.ids),'ИИ не вернул список товаров')
-        selected.push(...[...new Set(result.data.ids)].filter(i=>Number.isInteger(i)&&i>=0&&i<batch.length).map(i=>batch[i]))
-        origin=result.provider
-      }
-      list=selected
-    }
+    const notice=aiUnavailable?'ИИ недоступен. Поиск выполнен без ИИ. ':''
+    if(regional&&!list.length)return notice+'Региональный поиск завершён. Проверьте результаты по площадкам.'
+    if(!list.length)return notice+'Ничего не найдено. Измените запрос или добавьте ссылку на товар.'
     let added=0
     for(const o of list){
       const before=next.offers.length
@@ -125,7 +176,7 @@ function openWorkspace(dir,credentials){
       if(!next.lastDiscovery.offerIds.includes(saved.id))next.lastDiscovery.offerIds.push(saved.id)
       added+=next.offers.length-before
     }
-    return added?'Новых предложений: '+added:'Новых источников для этого запроса нет'
+    return notice+(added?'Новых предложений: '+added:'Новых источников для этого запроса нет')
   }
   async function perform(type,p){
     if(type==='view')return view()
@@ -135,7 +186,9 @@ function openWorkspace(dir,credentials){
     }
     if(type==='switch'){
       const target=load(!db.settings.demo)
-      write(target.settings.demo?'demo.json':'work.json',target);write('profile.json',{demo:target.settings.demo});db=target;return view()
+      write(profileFile(target.settings.demo),target);write('profile.json',{demo:target.settings.demo});db=target
+      if(!timers.has(db.settings.demo))schedule(db.settings.demo,db.settings.minutes)
+      return view()
     }
     const next=structuredClone(db)
     let message=''
@@ -150,21 +203,27 @@ function openWorkspace(dir,credentials){
       case 'propose':{
         const o=D.find(next.offers,p.id),own=activeProduct(next,p.own)
         D.requireValue(o.approved,'Сначала подтвердите источник')
+        let stockStatus
         if(o.manual||o.fromWeb){
           try{
             const card=await readSource(o.url)
-            D.requireValue(card&&card.status!=='недоступен','Карточка недоступна')
-            D.validateObservation(card,next.settings.rates)
-            Object.assign(o,{name:card.name||o.name,size:card.net,unit:card.unit,count:card.count,price:card.price,currency:card.currency,configuration:card.configuration,observed:new Date().toISOString()})
+            if(card?.status==='недоступен'&&card.outOfStock)stockStatus=card
+            if(card&&card.status!=='недоступен'){
+              D.validateObservation(card,next.settings.rates)
+              Object.assign(o,{name:card.name||o.name,size:card.net,unit:card.unit,count:card.count,price:card.price,currency:card.currency,configuration:card.configuration,observed:new Date().toISOString()})
+            }
           }catch{/* Неполные карточки остаются спорными до проверки. */}
         }
         let assessment={reason:'Возможный аналог по назначению. Состав требует проверки.',difference:'Сверьте сырьё, нетто, число единиц и условия продавца.',confidence:55,closeness:60},method='Локальный подбор'
         if(hasAI()){
-          const response=await S.ai(db,key,'Сопоставь собственный товар с кандидатом. Верни JSON ровно с четырьмя полями. reason — строка с основанием сравнения по назначению. difference — строка с известными различиями в составе, количестве или фасовке. confidence и closeness — целые числа от 0 до 100. Неизвестные данные укажи явно. '+JSON.stringify({own,offer:o}),'pair')
-          assessment=response.data;method=response.provider
-          D.requireValue(typeof assessment.reason==='string'&&assessment.reason.trim(),'ИИ не указал основание для сравнения')
-          if(typeof assessment.difference!=='string'||!assessment.difference.trim()){
-            assessment.difference='Сверьте характеристики. Свой товар: '+(own.description||own.name)+'. Аналог: '+(o.type||o.name)+'. Фасовка аналога: '+(o.size?o.size+' '+(o.unit||''):'неизвестна')+'.'
+          try{
+            const response=await S.ai(db,key,'Сопоставь собственный товар с кандидатом. Верни JSON ровно с четырьмя полями. reason — строка с основанием сравнения по назначению. difference — строка с известными различиями в составе, количестве или фасовке. confidence и closeness — целые числа от 0 до 100. Неизвестные данные укажи явно. '+JSON.stringify({own,offer:o}),'pair')
+            const {reason,difference,confidence,closeness}=response.data
+            D.requireValue(typeof reason==='string'&&reason.trim()&&[confidence,closeness].every(value=>Number.isFinite(value)&&value>=0&&value<=100),'ИИ вернул неполную оценку пары')
+            assessment={reason,confidence,closeness,difference:typeof difference==='string'&&difference.trim()?difference:assessment.difference}
+            method=response.provider
+          }catch{
+            message='ИИ недоступен. Пара предложена для ручной проверки.'
           }
         }
         const {reason,difference,confidence,closeness}=assessment
@@ -172,7 +231,9 @@ function openWorkspace(dir,credentials){
         const r=D.find(next.competitor_products,m.rival)
         Object.assign(r,{offer:o.id,checkName:o.id&&!o.manual})
         m.method=method
-        if(!next.price_snapshots.some(s=>s.rival===r.id)&&o.price>0&&o.size>0){
+        const latest=next.price_snapshots.findLast(s=>s.rival===r.id)
+        if(stockStatus&&!latest?.outOfStock)D.snapshot(next,r.id,stockStatus)
+        else if(!latest&&o.price>0&&o.size>0){
           D.snapshot(next,r.id,{price:o.price,currency:o.currency||'RUB',net:o.size,unit:o.unit,count:o.count||1,configuration:o.configuration},o.observed||(o.origin?.startsWith('Пример Excel')?'2026-12-05T00:00:00Z':new Date().toISOString()))
         }
         break
@@ -219,7 +280,7 @@ function openWorkspace(dir,credentials){
         break
       }
       case 'collect':await S.collect(next);break
-      case 'summary':await S.summary(next,key);break
+      case 'summary':message=await S.summary(next,key)||'';break
       case 'decision':{
         const e=D.find(next.change_events,p.event)
         D.requireValue(['оставить','уточнить','пересмотреть'].includes(p.choice)&&p.comment.trim(),'Выберите решение и укажите основание')
@@ -228,9 +289,10 @@ function openWorkspace(dir,credentials){
       }
       default:throw Error('Неизвестное действие')
     }
-    write(file(),next);db=next
+    write(profileFile(next.settings.demo),next);db=next
+    if(type==='settings')schedule(db.settings.demo,db.settings.minutes)
     return {...view(),message}
   }
-  return {run(type,p={}){const job=queue.then(()=>perform(type,p));queue=job.catch(()=>{});return job},view}
+  return {run:(type,p={})=>enqueue(()=>perform(type,p)),view,startAutoCollect}
 }
 module.exports={openWorkspace}

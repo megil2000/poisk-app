@@ -14,6 +14,10 @@ function normalized(price,currency,p,rates){
   if(!positive(price)||!positive(rates[currency])) return null
   return price*rates[currency]/qty.amount
 }
+function observedRub(shot,rates){
+  const rate=shot.rate??rates[shot.currency]
+  return positive(shot.price)&&positive(rate)?shot.price*rate:null
+}
 function product(db,p){
   requireValue(typeof p.name==='string'&&p.name.trim()&&((p.min==null&&p.max==null&&String(p.description||'').trim())||(positive(p.min)&&positive(p.max)&&p.max>=p.min)),'Введите название и положительный диапазон цен от меньшей к большей')
   if(p.net!=null)pack(p)
@@ -51,12 +55,14 @@ function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
   find(db.competitor_products,rival)
   const prev=db.price_snapshots.findLast(s=>s.rival===rival&&!s.manual)
   const s={id:id(),rival,time,status:input.status==='недоступен'?'недоступен':'получено',price:null,currency:null,net:null,count:null,unit:null}
+  if(s.status==='недоступен'&&input.outOfStock)s.outOfStock=true
   const events=[]
   if(manual)s.manual=true
   let previous=null
   if(s.status==='получено'){
     validateObservation(input,db.settings.rates)
     for(const k of ['price','currency','net','count','unit'])s[k]=input[k]
+    s.rate=db.settings.rates[s.currency]
     s.configuration=String(input.configuration||'').trim()
     const before=db.price_snapshots.filter(v=>v.rival===rival&&v.status==='получено').at(-1)
     previous=before
@@ -66,10 +72,10 @@ function snapshot(db,rival,input,time=new Date().toISOString(),manual=false){
       else m.approvedPack=s
     }
     if(before){
-      const a=pack(before), b=pack(s)
+      const beforeRub=observedRub(before,db.settings.rates)
       if(packageChanged(before,s)) events.push(['Фасовка изменилась',null])
-      if(!packageChanged(before,s)&&a.unit===b.unit){
-        const pct=(normalized(s.price,s.currency,s,db.settings.rates)/normalized(before.price,before.currency,before,db.settings.rates)-1)*100
+      else if(beforeRub!==null){
+        const pct=(observedRub(s,db.settings.rates)/pack(s).amount/(beforeRub/pack(before).amount)-1)*100
         if(Math.abs(pct)>1e-8&&Math.abs(pct)+1e-8>=db.attention_rules[0].threshold)events.push(['Изменение удельной цены',pct])
       }
     }
@@ -88,7 +94,8 @@ function rows(db){
     const s=db.price_snapshots.filter(v=>v.rival===rival.id).at(-1)
     const check=s?.manual?db.price_snapshots.findLast(v=>v.rival===rival.id&&!v.manual):s
     const available=s?.status==='получено', unit=available?pack(s).unit:null
-    const price=available?normalized(s.price,s.currency,s,db.settings.rates):null
+    const rub=available?observedRub(s,db.settings.rates):null
+    const price=rub===null?null:rub/pack(s).amount
     const baseline=own.net&&own.min?normalized((own.min+own.max)/2,'RUB',own,db.settings.rates):null
     const last=db.price_snapshots.filter(v=>v.rival===rival.id&&v.status==='получено').at(-1)
     const diff=m.status==='подтверждено'&&baseline&&price!==null&&unit===pack(own).unit?(price/baseline-1)*100:null
@@ -121,4 +128,4 @@ function seed(demo=true){
   }
   return db
 }
-module.exports={channels,statuses,positive,requireValue,pack,normalized,product,candidate,find,validateObservation,snapshot,rows,fixtures,demoCandidate,seed,sourceURL,id}
+module.exports={channels,statuses,positive,requireValue,pack,normalized,observedRub,product,candidate,find,validateObservation,snapshot,rows,fixtures,demoCandidate,seed,sourceURL,id}

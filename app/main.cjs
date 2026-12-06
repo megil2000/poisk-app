@@ -2,12 +2,7 @@ const {app, BrowserWindow, dialog, ipcMain, shell, safeStorage} = require('elect
 const path = require('node:path')
 const {exportComparison} = require('./comparison.cjs')
 const {sourceURL} = require('./domain.cjs')
-let win, selection, workspace, timer
-function schedule(){
-  clearTimeout(timer)
-  const minutes=workspace.view().settings.minutes
-  if(minutes)timer=setTimeout(async()=>{try{await workspace.run("collect");if(!win.isDestroyed())win.webContents.send("refresh")}catch(err){console.error(err.message)}finally{schedule()}},minutes*60000)
-}
+let win, selection, workspace
 async function action(event,type,p={}){
   if(event.senderFrame!==win.webContents.mainFrame)throw Error('Недоступно')
   if(type.startsWith('watch:')){
@@ -18,9 +13,7 @@ async function action(event,type,p={}){
       if(!result.canceled)await require('./report.cjs').report(workspace.view(),result.filePath)
       return result.filePath||''
     }
-    const data=await workspace.run(name,p)
-    if(['switch','settings'].includes(name))schedule()
-    return data
+    return workspace.run(name,p)
   }
   switch(type){
     case 'state':case 'search':case 'choose':return selection.run(type,p)
@@ -47,9 +40,9 @@ else app.whenReady().then(()=>{
     if(!safeStorage.isEncryptionAvailable())throw Error('Системное хранилище ключей недоступно')
     return safeStorage.encryptString(value).toString('base64')
   }})
-  schedule()
   selection=require('./selection.cjs').openSelection(dir)
   win=new BrowserWindow({width:1250,height:840,minWidth:780,minHeight:560,backgroundColor:'#f6f7f3',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}})
+  workspace.startAutoCollect(()=>{if(!win.isDestroyed())win.webContents.send('refresh')})
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   win.webContents.on('will-navigate',e=>e.preventDefault())
   ipcMain.handle('action',action)

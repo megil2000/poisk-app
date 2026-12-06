@@ -1,6 +1,105 @@
 const test=require('node:test'),assert=require('node:assert/strict')
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path')
 const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+
+test('Поиск по каталогу сохраняет результаты при сбое ИИ',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-ai-fallback-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const w=openWorkspace(dir,{get:value=>value||'',set:value=>value})
+ const own=(await w.run('switch')).own_products[0].id
+ await w.run('settings',{minutes:15,threshold:5,usd:90,cny:12,provider:'DeepSeek',key:'test-fixture'})
+ const ai=t.mock.method(require('../app/service.cjs'),'ai',async()=>{throw Error('HTTP 503')})
+ const expected=require('../app/comparison.cjs').searchCatalog(require('../app/comparison.cjs').catalog,'соус')
+ for(const query of ['соус','']){
+   const state=await w.run('discover',{own,query,coverage:'catalog'})
+   assert.match(state.message,/Поиск выполнен без ИИ/)
+   assert.equal(state.lastDiscovery.query,'соус')
+   assert.equal(state.lastDiscovery.offerIds.length,expected.length)
+   assert.ok(state.offers.every(offer=>offer.discoveredBy==='Поиск по каталогу'))
+ }
+ assert.deepEqual(ai.mock.calls.map(call=>call.arguments[3]),['selection','query'])
+})
+
+test('При сбое ИИ можно предложить пару и сохранить локальную сводку',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-local-matching-and-summary-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const w=openWorkspace(dir,{get:value=>value||'',set:value=>value})
+ const own=w.view().own_products[0].id
+ await w.run('settings',{minutes:15,threshold:5,usd:90,cny:12,provider:'DeepSeek',key:'test-fixture'})
+ t.mock.method(global,'fetch',async()=>new Response(null,{status:503}))
+ const {offers}=await w.run('offer',{offer:{url:'https://example.org/offer',name:'Соевый соус',channel:D.channels[0]}})
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const state=await w.run('propose',{own,id})
+ assert.equal(state.matches.at(-1).method,'Локальный подбор')
+ assert.equal(state.matches.at(-1).status,'предложено')
+ assert.match(state.message,/ручной проверки/)
+ const summarized=await w.run('summary')
+ assert.equal(summarized.ai_summaries.at(-1).provider,'Локальная сводка')
+ assert.ok(summarized.ai_summaries.at(-1).events.length)
+ assert.match(summarized.message,/Сводка сохранена/)
+})
+
+test('Изменение курса сохраняет рублёвую историю и основание события',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-observed-rate-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const db=D.seed(),rival=db.matches[0].rival
+ const input={price:2,currency:'USD',net:250,count:1,unit:'мл'}
+ const previous=D.snapshot(db,rival,input)
+ delete previous.rate
+ await fs.writeFile(path.join(dir,'demo.json'),JSON.stringify(db))
+ const keys={get:()=>null},w=openWorkspace(dir,keys)
+ const original=w.view().change_events.at(-1)
+ const settings={minutes:15,threshold:5,usd:100,cny:12,provider:'DeepSeek'}
+ const changed=await w.run('settings',settings)
+ assert.equal(changed.price_snapshots.find(shot=>shot.id===previous.id).packRub,180)
+ assert.deepEqual(changed.change_events.at(-1),original)
+ const recorded=await w.run('observation',{...input,match:db.matches[0].id})
+ assert.equal(recorded.price_snapshots.at(-1).packRub,200)
+ assert.ok(Math.abs(recorded.change_events.at(-1).pct-(200/180-1)*100)<1e-8)
+ const summarized=await w.run('summary')
+ assert.match(summarized.ai_summaries.at(-1).body,/11,1 %\)\. 2 USD \(180 ₽\).*→ 2 USD \(200 ₽\)/)
+ const restored=openWorkspace(dir,keys).view()
+ assert.equal(restored.price_snapshots.find(shot=>shot.id===previous.id).packRub,180)
+ assert.equal(restored.price_snapshots.at(-1).packRub,200)
+})
+
+test('Рабочий автосбор продолжает работать при открытом демо',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-profile-timers-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const keys={get:()=>null},w=openWorkspace(dir,keys)
+ const settings={minutes:0,threshold:5,usd:90,cny:12,provider:'DeepSeek'}
+ await w.run('settings',settings)
+ const own=(await w.run('switch')).own_products[0].id
+ await w.run('settings',{...settings,minutes:2})
+ const {offers}=await w.run('offer',{offer:{url:'https://example.org/offer',name:'Соевый соус',manual:true,channel:D.channels[0]}})
+ let price=100
+ t.mock.method(global,'fetch',async()=>Response.json({name:'Соевый соус',net:250,count:1,unit:'мл',price,currency:'RUB'}))
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const match=(await w.run('propose',{own,id})).matches.at(-1)
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ await w.run('switch')
+ const reopened=openWorkspace(dir,keys),timers=new Map()
+ t.mock.method(global,'setTimeout',(callback,delay)=>{
+   const timer=Symbol('timer')
+   timers.set(timer,{callback,delay})
+   return timer
+ })
+ t.mock.method(global,'clearTimeout',timer=>timers.delete(timer))
+ reopened.startAutoCollect(()=>{})
+ assert.equal(timers.size,1)
+ const [{callback,delay}]=timers.values()
+ assert.equal(delay,120000)
+ price=120
+ await callback()
+ assert.equal(reopened.view().settings.demo,true)
+ assert.equal((await reopened.run('switch')).rows.find(row=>row.match===match.id).last.price,120)
+ assert.equal(timers.size,1)
+ await reopened.run('settings',settings)
+ assert.equal(timers.size,0)
+})
+
 test('Карточка с неподдерживаемой фасовкой допускает ручную проверку пары',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-incomplete-card-'))
  t.after(()=>fs.rm(dir,{recursive:true}))
@@ -88,23 +187,30 @@ test('После смены заголовка карточки пары про�
  const w=openWorkspace(dir,{get:()=>null})
  const own=w.view().own_products[0].id
  const second=(await w.run('product',{name:'Другой соус',description:'Для салата'})).own_products.at(-1).id
- let title='Соевый соус'
+ let title='Соевый соус',price=180
  t.mock.method(global,'fetch',async href=>{
    const url=new URL(href)
-   if(url.pathname.endsWith('.html'))return new Response(null,{status:404})
+   if(url.pathname.endsWith('.html'))return Response.json({name:title,net:250,count:1,unit:'мл',price,currency:'RUB'})
    return new Response('<a href="'+url.pathname+'sous-g123.html">'+title+'</a>')
  })
  const search=()=>w.run('discover',{own,query:'соус',coverage:'farpost'})
  const id=(await search()).lastDiscovery.offerIds[0]
  await w.run('approve',{id})
  const first=(await w.run('propose',{id,own})).matches.at(-1)
+ await w.run('match',{id:first.id,status:'подтверждено'})
  title='Соевый соус · скидка'
+ price=190
+ const collected=await w.run('collect')
+ const row=collected.rows.find(row=>row.match===first.id)
+ assert.equal(row.receipt,'получено')
+ assert.equal(row.last.price,190)
+ assert.equal(row.rival,title)
+ assert.equal(collected.offers.find(o=>o.id===id).name,title)
  await search()
  const next=(await w.run('propose',{id,own:second})).matches.at(-1)
  assert.notEqual(next.id,first.id)
  assert.equal(next.rival,first.rival)
  await assert.rejects(w.run('propose',{id,own}),/уже добавлена/)
- await w.run('match',{id:first.id,status:'подтверждено'})
  await w.run('match',{id:next.id,status:'подтверждено'})
  const monitored=await w.run('observation',{match:first.id,price:200,currency:'RUB',net:250,count:1,unit:'мл'})
  assert.equal(monitored.rows.find(row=>row.match===next.id).last.price,200)

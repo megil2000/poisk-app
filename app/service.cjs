@@ -1,6 +1,7 @@
 const D=require('./domain.cjs')
 const {readSource}=require('./feed.cjs')
 const giga=require('./gigachat.cjs')
+const priceFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
 const providers={
   GigaChat:[null,null,'GIGACHAT_CREDENTIALS'],
   DeepSeek:['https://api.deepseek.com/chat/completions','deepseek-chat','DEEPSEEK_API_KEY'],
@@ -44,43 +45,58 @@ async function suggestions(db,p,keys){
 async function summary(db,keys=()=>null){
   const events=db.change_events.slice(-60)
   D.requireValue(events.length,'Пока нет изменений для сводки')
+  const describe=shot=>{
+    if(shot?.status!=='получено')return 'нет данных'
+    const rub=D.observedRub(shot,db.settings.rates)
+    const price=priceFormat.format(shot.price)+' '+(shot.currency==='RUB'?'₽':shot.currency)
+    const converted=shot.currency!=='RUB'&&rub!==null?' ('+priceFormat.format(rub)+' ₽)':''
+    return price+converted+', '+shot.count+' × '+shot.net+' '+shot.unit+(shot.configuration?' ('+shot.configuration+')':'')
+  }
   const facts=events.map(e=>{
     const rival=D.find(db.competitor_products,e.rival)
     const current=D.find(db.price_snapshots,e.snapshot)
     const prior=db.price_snapshots.find(s=>s.id===e.previous)||db.price_snapshots.filter(s=>s.rival===e.rival&&s.time<e.time&&s.status==='получено').at(-1)
-    const describe=s=>s?.status==='получено'?s.price+' '+s.currency+', '+s.count+' × '+s.net+' '+s.unit+(s.configuration?' ('+s.configuration+')':''):'нет данных'
     return {товар:rival.name,событие:e.type,изменение:e.pct===null?null:Number(e.pct.toFixed(1)),было:describe(prior),стало:describe(current),время:e.time,источник:D.find(db.sources,rival.source).url}
   })
-  let provider=db.settings.demo?'Демо':'Локальная сводка'
+  let provider=db.settings.demo?'Демо':'Локальная сводка',message=''
   let indices=events.map((_,i)=>i).slice(-5)
   if(db.settings.providers.some(n=>keys(n)||process.env[providers[n][2]])){
-    const result=await ai(db,keys,'Для краткой сводки мониторинга выбери до пяти самых значимых событий из списка. Верни строго JSON вида {"ids":[0,1]} с индексами выбранных событий в порядке важности. '+JSON.stringify(facts.map((fact,i)=>({i,...fact}))),'selection')
-    D.requireValue(Array.isArray(result.data.ids),'ИИ не указал события для сводки')
-    const ids=[...new Set(result.data.ids)].filter(i=>Number.isInteger(i)&&i>=0&&i<facts.length).slice(0,5)
-    D.requireValue(ids.length,'ИИ не выбрал ни одного известного события')
-    provider=result.provider
-    indices=ids
+    try{
+      const result=await ai(db,keys,'Для краткой сводки мониторинга выбери до пяти самых значимых событий из списка. Верни строго JSON вида {"ids":[0,1]} с индексами выбранных событий в порядке важности. '+JSON.stringify(facts.map((fact,i)=>({i,...fact}))),'selection')
+      D.requireValue(Array.isArray(result.data.ids),'ИИ не указал события для сводки')
+      const ids=[...new Set(result.data.ids)].filter(i=>Number.isInteger(i)&&i>=0&&i<facts.length).slice(0,5)
+      D.requireValue(ids.length,'ИИ не выбрал ни одного известного события')
+      provider=result.provider
+      indices=ids
+    }catch{
+      provider='Локальная сводка'
+      message='ИИ недоступен. Сводка сохранена по последним событиям.'
+    }
   }
   const body=indices.map(i=>{
     const f=facts[i]
-    return f.товар+' — '+f.событие.toLowerCase()+(f.изменение===null?'':' ('+f.изменение+' %)')+'. '+f.было+' → '+f.стало+'.'
+    return f.товар+' — '+f.событие.toLowerCase()+(f.изменение===null?'':' ('+priceFormat.format(f.изменение)+' %)')+'. '+f.было+' → '+f.стало+'.'
   }).join('\n')
   db.ai_summaries.push({id:D.id(),time:new Date().toISOString(),provider,body,events:indices.map(i=>events[i].id)})
+  return message
 }
 async function collect(db){
   const active=new Set(db.matches.filter(m=>m.status==='подтверждено'&&!D.find(db.own_products,m.own).archived).map(m=>m.rival))
   for(const rid of active){
     const rival=D.find(db.competitor_products,rid),src=D.find(db.sources,rival.source)
     try{
-      let obs
+      let obs,offer,title
       if(src.demo){
         const f=D.fixtures.find((_,i)=>D.demoCandidate(i,'').url===src.url)
         obs={price:f[4]===null?(db.settings.cycle%3===0?f[3]:null):f[4]+(db.settings.cycle%2===0?10:0),currency:'RUB',unit:'мл',net:f[6]+(f[2]==='ozon'&&db.settings.cycle%4===0?50:0),count:1,status:f[4]===null&&db.settings.cycle%3!==0?'недоступен':'получено'}
       }else{
         obs=await readSource(src.url)
-        if(rival.checkName&&String(obs.name||'').trim().toLowerCase()!==rival.name.trim().toLowerCase())throw Error('Карточка не соответствует товару')
+        offer=db.offers?.find(o=>o.id===rival.offer)
+        title=typeof obs.name==='string'?obs.name.trim():''
+        if(obs.status!=='недоступен'&&rival.checkName&&!offer?.fromWeb&&title.toLowerCase()!==rival.name.trim().toLowerCase())throw Error('Карточка не соответствует товару')
       }
       D.snapshot(db,rid,obs)
+      if(obs.status!=='недоступен'&&title&&offer?.fromWeb)rival.name=offer.name=title
     }catch{D.snapshot(db,rid,{status:'недоступен'})}
   }
   db.settings.cycle++

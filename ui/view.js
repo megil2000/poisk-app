@@ -50,7 +50,10 @@ async function search(){
 }
 $('#searchForm').onsubmit=e=>{e.preventDefault();search()}
 $('#findTab').onclick=()=>{workspacePage='';comparison=false;notice('');draw();$('#query').focus()}
-$('#compareTab').onclick=()=>{workspacePage='';comparison=true;notice('');draw()}
+$('#compareTab').onclick=async()=>{
+  workspacePage='';comparison=true;notice('');draw()
+  try{selected=await call('state');draw()}catch(err){notice(err.message)}
+}
 document.addEventListener('change',async e=>{
   if(!e.target.matches('[data-id]'))return
   const box=e.target;box.disabled=true

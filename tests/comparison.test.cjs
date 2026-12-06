@@ -31,6 +31,67 @@ test('После запуска поиск, сравнение и экспорт
  assert.equal(selection.run('state')[0].price,found.price)
  assert.equal(selection.rows()[0].price,found.price)
 })
+test('Сравнение и XLSX берут свежую цену без перезапуска, пока товар в наличии',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-fresh-export-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=(await w.run('switch')).own_products[0].id
+ const url='https://example.org/sauce'
+ const {offers}=await w.run('offer',{offer:{url,name:'Соевый соус',channel:D.channels[0],manual:true}})
+ const id=offers[0].id
+ let price=100,availability='https://schema.org/InStock'
+ t.mock.method(global,'fetch',async()=>new Response('<script type="application/ld+json">'+JSON.stringify({
+   '@type':'Product',name:'Соевый соус',size:{value:250,unitCode:'MLT'},offers:{price,priceCurrency:'RUB',availability}
+ })+'</script>'))
+ await w.run('approve',{id})
+ const match=(await w.run('propose',{id,own})).matches.at(-1)
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ const selection=require('../app/selection.cjs').openSelection(dir)
+ const item=selection.run('search',{query:'Соевый соус'}).find(row=>row.url===url)
+ assert.equal(selection.run('choose',{id:item.id,add:true})[0].price,100)
+ price=120
+ await w.run('collect')
+ assert.equal(selection.run('state')[0].price,120)
+ const book=new Excel.Workbook()
+ await book.xlsx.load(await exportComparison(selection.rows()))
+ assert.equal(book.getWorksheet('Товары').getCell('G2').value,120)
+ availability='https://schema.org/OutOfStock'
+ await w.run('collect')
+ assert.equal(selection.rows()[0].price,null)
+ assert.equal(selection.rows()[0].note,'Товара нет в наличии')
+})
+test('Каталожная строка и её старая копия получают цену из мониторинга',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'srez-catalog-monitor-'))
+ t.after(()=>fs.rm(dir,{recursive:true}))
+ const D=require('../app/domain.cjs'),{openWorkspace}=require('../app/workspace.cjs')
+ const {openSelection}=require('../app/selection.cjs')
+ const w=openWorkspace(dir,{get:()=>null})
+ const own=(await w.run('switch')).own_products[0].id,item=catalog[0],neighbor=catalog[1]
+ const selection=openSelection(dir)
+ assert.equal(item.url,neighbor.url)
+ selection.run('choose',{id:item.id,add:true})
+ const {offers}=await w.run('offer',{offer:{...item,channel:D.channels[0]}})
+ const id=offers[0].id
+ await w.run('approve',{id})
+ const match=(await w.run('propose',{own,id})).matches.at(-1)
+ await w.run('match',{id:match.id,status:'подтверждено'})
+ t.mock.method(global,'fetch',async()=>Response.json({name:item.name,price:200,currency:'RUB',net:item.size,count:1,unit:item.unit}))
+ await w.run('collect')
+ const rows=selection.run('search',{query:''})
+ assert.deepEqual(rows.filter(row=>row.url===item.url&&row.name===item.name).map(row=>row.id),[item.id])
+ assert.equal(rows.find(row=>row.id===neighbor.id).price,neighbor.price)
+ const legacyId='legacy-'+match.rival
+ await fs.writeFile(path.join(dir,'comparison.json'),JSON.stringify([item,{...item,id:legacyId}]))
+ const restored=openSelection(dir)
+ assert.deepEqual(restored.rows().map(row=>[row.id,row.price]),[[item.id,200]])
+ assert.equal(selection.rows()[0].price,200)
+ const book=new Excel.Workbook()
+ await book.xlsx.load(await exportComparison(selection.rows()))
+ assert.equal(book.getWorksheet('Товары').getCell('G2').value,200)
+ assert.equal(book.getWorksheet('Товары').getCell('H2').value,null)
+ assert.deepEqual(restored.run('choose',{id:legacyId,add:false}),[])
+})
 test('Поиск и сравнение по условиям исходного листа',()=>{
  assert.equal(catalog.length,37)
  assert.ok(searchCatalog(catalog,'prb wildberries').length)

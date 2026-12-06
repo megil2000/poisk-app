@@ -15,6 +15,9 @@ function readFeed(text){
  for(const block of blocks){try{visit(JSON.parse(block[1]))}catch{/* Страница может содержать дополнительные блоки разметки. */}}
  requireValue(products.length===1,'Нужна однозначная карточка Product')
  const product=products[0],offers=[product.offers].flat()
+ if(offers.length===1&&/^(?:(?:https?:\/\/schema\.org\/)|schema:)?(?:OutOfStock|SoldOut|Discontinued)$/i.test(String(offers[0]?.availability||'').trim())){
+   return {name:product.name,status:'недоступен',outOfStock:true}
+ }
  requireValue(offers.length===1&&offers[0]?.price!=null,'Нужно одно предложение с ценой')
  const size=product.size||product.weight
  requireValue(size?.value!=null,'В разметке отсутствует нетто')
